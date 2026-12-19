@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod icon;
 mod library;
 mod name;
 mod player;
@@ -64,9 +65,10 @@ fn run() -> Result<()> {
         .with_title("Promotion Cinema  ·  Promotion Software")
         .with_inner_size(LogicalSize::new(1220, 820))
         .with_min_inner_size(LogicalSize::new(780, 600))
+        .with_window_icon(icon::window_icon())
         .build(&events)?;
     let proxy = events.create_proxy();
-    let tray = tray::create(&window, proxy.clone(), library::russian(&db)?)?;
+    let tray = tray::create(proxy.clone(), library::russian(&db)?)?;
     let hwnd = window.hwnd();
     let (tx, rx) = mpsc::channel::<Value>();
     thread::spawn(move || {

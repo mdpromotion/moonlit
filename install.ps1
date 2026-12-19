@@ -32,6 +32,7 @@ try {
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Promotion Cinema.lnk'))
     $shortcut.TargetPath = $exe
     $shortcut.WorkingDirectory = $dest
+    $shortcut.IconLocation = "$exe,0"
     $shortcut.Description = 'Promotion Cinema by Promotion Software'
     $shortcut.Save()
     Write-Output $exe
