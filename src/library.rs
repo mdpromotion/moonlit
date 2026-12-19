@@ -1,0 +1,270 @@
+use crate::{name, tracks::Track};
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+    time::UNIX_EPOCH,
+};
+
+pub fn home() -> PathBuf {
+    PathBuf::from(env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
+        .join("Promotion Software/Promotion Cinema")
+}
+pub fn tool(name: &str) -> Command {
+    let local = home().join("bin").join(name);
+    let mut cmd = Command::new(if local.is_file() { local } else { name.into() });
+    cmd.creation_flags(0x08000000);
+    cmd
+}
+pub fn db() -> Result<Connection> {
+    fs::create_dir_all(home())?;
+    let db = Connection::open(home().join("cinema.sqlite3"))?;
+    db.execute_batch("PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS media(path TEXT PRIMARY KEY,stamp TEXT,data TEXT);
+        CREATE TABLE IF NOT EXISTS progress(path TEXT PRIMARY KEY,seconds REAL,updated INTEGER,done INTEGER);
+        CREATE TABLE IF NOT EXISTS preferences(scope TEXT PRIMARY KEY,data TEXT);")?;
+    Ok(db)
+}
+pub fn folders(db: &Connection) -> Result<Vec<String>> {
+    Ok(db
+        .prepare("SELECT path FROM folders ORDER BY path")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+#[derive(Serialize, Deserialize)]
+pub struct Media {
+    pub path: String,
+    pub name: name::Name,
+    pub scope: String,
+    pub tracks: Vec<Track>,
+    pub duration: f64,
+    info: Value,
+    picture: String,
+}
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct Choices {
+    pub audio: Option<Track>,
+    pub subtitle: Option<Track>,
+}
+pub fn save(db: &Connection, scope: &str, pref: &Choices) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO preferences VALUES(?,?)",
+        params![scope, serde_json::to_string(pref)?],
+    )?;
+    Ok(())
+}
+pub fn pref(db: &Connection, scope: &str) -> Result<Option<Choices>> {
+    let raw: Option<String> = db
+        .query_row("SELECT data FROM preferences WHERE scope=?", [scope], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+}
+pub fn progress(db: &Connection, path: &str, pos: f64, done: bool) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO progress VALUES(?,?,unixepoch(),?)",
+        params![path, pos, done],
+    )?;
+    Ok(())
+}
+pub fn history(db: &Connection, path: &str) -> Result<(f64, i64, bool)> {
+    Ok(db
+        .query_row(
+            "SELECT seconds,updated,done FROM progress WHERE path=?",
+            [path],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+fn probe(path: &Path) -> Result<Media> {
+    let out = tool("ffprobe.exe")
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,crypto",
+            "-of",
+            "json",
+            "-show_streams",
+            "-show_format",
+            "-show_chapters",
+            "-i",
+        ])
+        .arg(path)
+        .output()
+        .context("Требуется ffprobe.exe (FFmpeg)")?;
+    ensure!(
+        out.status.success(),
+        "Не удалось прочитать {}",
+        path.display()
+    );
+    let data: Value = serde_json::from_slice(&out.stdout)?;
+    let streams = data["streams"].as_array().context("Нет потоков")?;
+    let v = streams
+        .iter()
+        .find(|t| t["codec_type"] == "video" && t["disposition"]["attached_pic"] != 1)
+        .context("Нет видео")?;
+    let f = &data["format"];
+    let tags = &f["tags"];
+    let mut name = name::parse(path, tags["title"].as_str().unwrap_or_default());
+    if name.year.is_none() {
+        name.year = tags["date"]
+            .as_str()
+            .and_then(|s| s.get(..4))
+            .and_then(|s| s.parse().ok());
+    }
+    let duration = f["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d > 0.)
+        .unwrap_or_default();
+    let scope = if name.episode.is_some() {
+        format!("show:{}", name.title.to_lowercase())
+    } else {
+        path.display().to_string()
+    };
+    let picture = tool("ffmpeg.exe")
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file,crypto",
+            "-ss",
+            &format!("{:.2}", duration * 0.22),
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=800:-2",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "4",
+            "-f",
+            "image2pipe",
+            "-",
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| STANDARD.encode(o.stdout))
+        .unwrap_or_default();
+    let info = json!({"width":v["width"],"height":v["height"],"codec":v["codec_name"],"fps":v["avg_frame_rate"],
+        "color":v["color_transfer"],"size":f["size"],"bitrate":f["bit_rate"],"chapters":data["chapters"].as_array().map(Vec::len),
+        "summary":tags["description"].as_str().or(tags["synopsis"].as_str()),"genre":tags["genre"],"director":tags["director"]});
+    Ok(Media {
+        path: path.display().to_string(),
+        name,
+        scope,
+        tracks: streams.iter().filter_map(Track::from_stream).collect(),
+        duration,
+        info,
+        picture,
+    })
+}
+pub fn load(db: &Connection, path: &Path) -> Result<Media> {
+    let meta = path.metadata()?;
+    let stamp = format!(
+        "v1:{}:{:?}",
+        meta.len(),
+        meta.modified()?.duration_since(UNIX_EPOCH)?
+    );
+    let key = path.display().to_string();
+    let cached: Option<String> = db
+        .query_row(
+            "SELECT data FROM media WHERE path=? AND stamp=?",
+            params![key, stamp],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(raw) = cached
+        && let Ok(item) = serde_json::from_str(&raw)
+    {
+        return Ok(item);
+    }
+    let item = probe(path)?;
+    db.execute(
+        "INSERT OR REPLACE INTO media VALUES(?,?,?)",
+        params![key, stamp, serde_json::to_string(&item)?],
+    )?;
+    Ok(item)
+}
+pub fn scan(db: &Connection, mut emit: impl FnMut(Value)) -> Result<()> {
+    let roots = folders(db)?;
+    emit(json!({"roots":roots}));
+    let mut seen = std::collections::HashSet::new();
+    for root in roots {
+        for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    emit(json!({"error":e.to_string()}));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if !entry.file_type().is_file()
+                || !matches!(
+                    path.extension()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .as_str(),
+                    "mkv"
+                        | "mp4"
+                        | "avi"
+                        | "mov"
+                        | "m4v"
+                        | "ts"
+                        | "m2ts"
+                        | "webm"
+                        | "wmv"
+                        | "flv"
+                        | "mpg"
+                        | "mpeg"
+                        | "ogv"
+                )
+                || !seen.insert(path.to_owned())
+            {
+                continue;
+            }
+            match load(db, path) {
+                Ok(m) => emit(
+                    json!({"media":m,"history":history(db,&m.path)?,"prefs":pref(db,&m.scope)?}),
+                ),
+                Err(e) => emit(json!({"error":e.to_string()})),
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn playback_state_round_trip() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE preferences(scope TEXT PRIMARY KEY,data TEXT);
+            CREATE TABLE progress(path TEXT PRIMARY KEY,seconds REAL,updated INTEGER,done INTEGER);").unwrap();
+        save(&db, "show", &Choices::default()).unwrap();
+        assert!(pref(&db, "show").unwrap().unwrap().subtitle.is_none());
+        progress(&db, "a", 13.75, false).unwrap();
+        assert_eq!(history(&db, "a").unwrap().0, 13.75);
+        assert_eq!(history(&db, "b").unwrap().0, 0.);
+    }
+}
