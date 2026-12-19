@@ -76,7 +76,7 @@ mp.register_event('end-file',function(e)
 end)
 
 local function choose(i)
-    if not panel then return end
+    if panel~='aid' and panel~='sid' then return end
     local key,needed=panel,pending[panel]
     local t=tracks(key)[i]
     if i~=0 and not t then return end
@@ -109,18 +109,19 @@ local function volume(d)
     wake()
 end
 local function move(d)
-    if panel then cursor=math.max(0,math.min(#tracks(panel),cursor+d))
+    if panel=='aid' or panel=='sid' then cursor=math.max(0,math.min(#tracks(panel),cursor+d))
     else volume(-d*5) end
 end
 local function dismiss()
     if panel and not pending[panel] then panel=nil else emit('window',1) end
     wake()
 end
-local mint,white,dim,base,chip='D7EF92','FCF8F6','CFBFB1','190F0C','30261E'
+local accent,white,dim,base,chip='F0BD3D','FCF8F6','CFBFB1','1B1511','2B2119'
 local function draw()
     hover=nil
     if not active then return end
-    if not panel and not drag and mp.get_time()>(until_time or 0) then
+    local paused=mp.get_property_native('pause')
+    if not paused and not panel and not drag and mp.get_time()>(until_time or 0) then
         if layer.data~='' then layer:remove();layer.data='' end
         return
     end
@@ -148,72 +149,99 @@ local function draw()
     end
     local function button(x,y,width,s,fn,primary)
         local over=hit(x,y,width,44,fn)
-        box(x,y,width,44,12,primary and (over and 'EFFFBE' or mint) or (over and '514436' or chip))
-        text(x+width/2,y+22,s,19,primary and base or white,5)
+        box(x,y,width,36,7,primary and (over and 'FFDC80' or accent) or (over and '514436' or chip))
+        text(x+width/2,y+18,s,19,primary and base or white,5)
     end
     -- One coordinate system for the ASS surface and mouse hit testing.
-    local x=math.max(22,(W-1180)/2)
+    local x=10
     local right=W-x
-    local bottom=H-22
-    local y=bottom-62
+    local bottom=H-10
+    local y=bottom-42
     local pos,dur=mp.get_property_number('time-pos',0),mp.get_property_number('duration',0)
     local function back() mp.commandv('quit') end
     box(x,22,148,46,13,base,15)
     local over=hit(x,22,148,46,back)
-    text(x+74,45,tr('‹   Library','‹   Медиатека'),20,over and white or mint,5)
+    text(x+74,45,tr('‹   Library','‹   Медиатека'),20,over and white or accent,5)
     local title=mp.get_property('media-title','Promotion Cinema')
     if #title<74 then
         local width=math.min(W-2*x-175,math.max(215,#title*10+40))
         box(x+160,22,width,46,13,base,30)
         text(x+160+width/2,45,title,18,white,5)
     end
-    box(x,bottom-110,right-x,110,18,base,9)
-    local left,finish=x+111,right-111
+    if paused and not next(pending) then
+        local bx,by=W/2-49,H/2-34
+        box(bx,by,98,68,10,accent)
+        text(W/2,H/2,'▶',34,white,5)
+        hit(bx,by,98,68,pause)
+    end
+    box(x,bottom-48,right-x,48,9,base,9)
+    local left,finish=x+71,right-490
     local length=finish-left
     local fraction=math.min(1,math.max(0,(mx-left)/length))
     local function jump()
         if dur>0 then mp.commandv('seek',dur*fraction,'absolute+exact') end
     end
     seek=jump
-    local line=bottom-84
+    local line=y+18
     local onbar=hit(left-6,line-14,length+12,28,jump)
     local progress=drag and fraction or math.min(1,pos/math.max(1,dur))
-    text(x+56,line,clock(pos),17,white,5)
-    text(right-56,line,clock(dur),17,dim,5)
+    text(right-476,line,clock(pos)..' / '..clock(dur),16,white)
     box(left,line-3,length,6,3,'54483D')
-    box(left,line-3,length*progress,6,3,mint)
-    box(left+length*progress-7,line-7,14,14,7,mint)
+    box(left,line-3,length*progress,6,3,accent)
+    box(left+length*progress-5,line-5,10,10,5,accent)
     if onbar or drag then
         box(mx-47,line-62,94,34,9,base)
-        text(mx,line-45,clock(dur*fraction),17,mint,5)
+        text(mx,line-45,clock(dur*fraction),17,accent,5)
     end
-    button(x+18,y,54,mp.get_property_native('pause') and '▶' or '❚❚',pause,true)
-    button(x+82,y,56,'−10',function() mp.commandv('seek',-10,'relative+exact') end)
-    button(x+146,y,56,'+10',function() mp.commandv('seek',10,'relative+exact') end)
-    button(x+222,y,36,'−',function() volume(-5) end)
-    button(x+263,y,77,mp.get_property_native('mute') and tr('Muted','Тихо') or math.floor(mp.get_property_number('volume',100))..'%',function() mp.commandv('cycle','mute') end)
-    button(x+345,y,36,'+',function() volume(5) end)
+    button(x+6,y,54,paused and '▶' or '❚❚',pause,true)
+    local vol=math.floor(mp.get_property_number('volume',100))
+    button(right-337,y,68,mp.get_property_native('mute') and tr('Muted','Тихо') or vol..'%',function() mp.commandv('cycle','mute') end)
     local function picker(key,bx,width)
-        local over=hit(bx,y,width,44,function() menu(key) end)
-        box(bx,y,width,44,12,(over or panel==key) and '514436' or chip)
-        text(bx+14,y+22,names[key],18,white)
-        text(bx+width-14,y+22,selected(key)..'  ▴',17,mint,6)
+        local over=hit(bx,y,width,36,function() menu(key) end)
+        box(bx,y,width,36,7,(over or panel==key) and '514436' or chip)
+        text(bx+9,y+18,key=='sid' and 'CC' or names[key],18,white)
+        text(bx+width-8,y+18,selected(key),15,accent,6)
+        if key=='sid' and mp.get_property_number('sid') then box(bx+8,y+30,22,2,1,accent) end
     end
-    picker('aid',right-546,180)
-    picker('sid',right-356,206)
-    button(right-140,y,122,tr('Fullscreen','Экран')..'  ⛶',toggle)
-    if panel then
+    picker('aid',right-264,111)
+    picker('sid',right-148,94)
+    button(right-49,y,43,'⛶',toggle)
+    button(right-387,y,45,'⚙',function() menu('settings') end)
+    if panel=='settings' then
+        local bx,by=right-305,y-184
+        box(bx,by,299,176,12,base)
+        hit(bx,by,299,176,function() end)
+        text(bx+17,by+23,tr('Playback settings','Настройки плеера'),20)
+        local speed=mp.get_property_number('speed',1)
+        local zoom=mp.get_property_number('video-zoom',0)
+        local function setting(row,label,value,down,reset,up)
+            text(bx+17,row+18,label,16)
+            button(bx+139,row,36,'−',down)
+            button(bx+180,row,62,value,reset)
+            button(bx+247,row,36,'+',up)
+        end
+        setting(by+47,tr('Speed','Скорость'),string.format('%g×',speed),
+            function() mp.set_property_number('speed',math.max(0.25,speed-0.25)) end,
+            function() mp.set_property_number('speed',1) end,
+            function() mp.set_property_number('speed',math.min(3,speed+0.25)) end)
+        setting(by+88,tr('Zoom','Масштаб'),math.floor(100*2^zoom+0.5)..'%',
+            function() mp.set_property_number('video-zoom',math.max(-1,zoom-0.15)) end,
+            function() mp.set_property_number('video-zoom',0) end,
+            function() mp.set_property_number('video-zoom',math.min(1,zoom+0.15)) end)
+        text(bx+17,by+150,tr('Source quality','Исходное качество'),16,dim)
+        text(bx+283,by+150,mp.get_property('height','—')..'p',16,accent,6)
+    elseif panel then
         local key=panel
         local list=tracks(key)
         local count=math.min(#list+1,math.max(2,math.floor((H-298)/42)))
         scroll=math.min(cursor,math.max(scroll,cursor-count+1))
         local height=count*42+(pending[key] and 106 or 70)
-        local bx,by=right-490,bottom-122-height
+        local bx,by=right-490,y-11-height
         box(bx,by,490,height,17,base,3)
         hit(bx,by,490,height,function() end)
         text(bx+22,by+29,names[key],24,white)
         text(right-21,by+29,(cursor+1)..' / '..(#list+1)..'     ↑  ↓    Enter',16,dim,6)
-        if pending[key] then text(bx+22,by+64,tr('Saved track unavailable. Choose a replacement.','Дорожка недоступна. Выберите замену.'),18,mint) end
+        if pending[key] then text(bx+22,by+64,tr('Saved track unavailable. Choose a replacement.','Дорожка недоступна. Выберите замену.'),18,accent) end
         for j=0,count-1 do
             local i=scroll+j
             local row=by+height-(count-j)*42-12
@@ -226,25 +254,27 @@ local function draw()
                 label=language(t)..'    '..(t.title or '')..(t.forced and '  Forced' or '')..(t['hearing-impaired'] and '  SDH' or '')
                 text(right-24,row+20,(t.codec or ''):upper()..(t['demux-channel-count'] and '  '..t['demux-channel-count']..'ch' or ''),15,dim,6)
             end
-            if checked then text(bx+25,row+20,'✓',19,mint) end
-            text(bx+55,row+20,label,18,checked and mint or white)
+            if checked then text(bx+25,row+20,'✓',19,accent) end
+            text(bx+55,row+20,label,18,checked and accent or white)
         end
     end
-    layer.res_x,layer.res_y,layer.data=W,H,a.text
-    layer:update()
+    if layer.data~=a.text or layer.res_x~=W or layer.res_y~=H then
+        layer.res_x,layer.res_y,layer.data=W,H,a.text
+        layer:update()
+    end
 end
 mp.add_periodic_timer(1/24,draw)
 mp.add_forced_key_binding('mouse_move','show',function()
     wake()
-    if drag then draw(); seek() end
+    if drag then draw() end
 end)
 mp.add_forced_key_binding('MBTN_LEFT','click',function(e)
-    if e.event=='up' then drag=false;return end
+    if e.event=='up' then if drag then draw();seek();drag=false end;return end
     if e.event~='down' and e.event~='press' then return end
     draw();wake()
     if hover then
         drag=hover==seek and e.event=='down'
-        hover()
+        if not drag then hover() end
     elseif panel then dismiss()
     else pause() end
 end,{complex=true})

@@ -4,7 +4,7 @@
 <title>Promotion Cinema</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--accent:#92efd7;--dim:#a6aebf;--pad:clamp(28px,5vw,110px)}
+:root{color-scheme:dark;--accent:#71d7ff;--dim:#a6aebf;--pad:clamp(28px,5vw,110px)}
 body{margin:0;background:#0c0f16;color:#f6f7fc;font:15px "Segoe UI",sans-serif}
 button,input{font:inherit;color:inherit;border:none;border-radius:10px;background:#ffffff10;padding:11px 17px}
 button{cursor:pointer;font-weight:600;transition:.18s}
@@ -32,10 +32,18 @@ h3{font-size:18px;margin:14px 0 6px}
 .meta,p,footer{color:var(--dim);line-height:1.6}
 .meta{font-size:14px;color:#c5ccda}
 .primary{background:var(--accent);color:#08241e;padding:13px 22px}
-.primary:hover{background:#beffef}
+.primary:hover{background:#b3edff}
 .actions{margin-top:24px;flex-wrap:wrap}
 .tracks{margin-top:7px;align-items:stretch}
 .scope{margin-top:16px;font-size:13px;font-weight:600;color:#dddfea}
+.now{display:inline-block;margin-left:10px;padding:4px 9px;border-radius:20px;background:#1a5268;color:#dbf7ff;font-size:12px;vertical-align:middle}
+.spoiler img{filter:blur(19px) brightness(.53);transform:scale(1.17)}
+.spoiler-label{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:12px}
+.hero.spoiler img{filter:blur(28px) brightness(.48)}
+.episode-group{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin:9px 0}
+.episode-group button{border:1px solid #ffffff14;text-align:left;font-size:13px}
+.episode-group button[aria-pressed=true]{border-color:var(--accent);background:#173243;color:var(--accent)}
+.episode-group small{display:block;color:var(--dim);font-size:10px;letter-spacing:0;text-transform:none}
 .tracks label{display:grid;gap:4px;padding:8px 12px;background:#121924e6;border:1px solid #ffffff24;border-radius:11px;width:clamp(195px,19vw,286px);color:var(--accent);font-weight:600;font-size:12px}
 select{width:100%;font:15px "Segoe UI";color:white;background:#151d29;border:0;cursor:pointer}
 select:focus-visible{outline:2px solid var(--accent)}
@@ -61,7 +69,7 @@ dialog p{margin:5px 0}
 @media(max-width:940px){.brand div{display:none}.copy{max-width:90%}}
 </style>
 <header>
-<div class="brand"><svg width="35" height="38" viewBox="0 0 36 38"><path fill="#92efd7" d="M3 34V7Q3 0 10 4L31 16Q37 19 31 23L14 33V25L24 19 10 11V30Z"/></svg><div>Promotion <span>Cinema</span></div></div>
+<div class="brand"><svg width="35" height="38" viewBox="0 0 36 38"><path fill="#71d7ff" d="M3 34V7Q3 0 10 4L31 16Q37 19 31 23L14 33V25L24 19 10 11V30Z"/></svg><div>Promotion <span>Cinema</span></div></div>
 <nav><button onclick="filter(0)">Library</button><button onclick="filter(1)">Movies</button><button onclick="filter(2)">Series</button></nav>
 <input id="query" type="search" placeholder="Search titles" oninput="draw()">
 <button id="folders" onclick="folders()">＋ Folders</button>
@@ -96,12 +104,18 @@ function request(action,path='',restart=false){
 function receive(x){
  if(typeof x.ru==='boolean'){ru=x.ru;translate()}
  if(x.roots){roots=x.roots;items=[]}
- if(x.media){items.push({...x.media,h:x.history,prefs:x.prefs,selection:x.selection,id:items.length});if(!refresh)refresh=setTimeout(()=>{draw();refresh=null},220)}
+ if(x.media){
+   const original=items.find(m=>m.path===x.media.path)
+   const item={...x.media,h:x.history,prefs:x.prefs,selection:x.selection,resume:x.resume,id:original?.id??items.length}
+   if(original)items[item.id]=item;else items.push(item)
+   if(!refresh)refresh=setTimeout(()=>{draw();refresh=null},220)
+ }
  if(x.chosen){const m=items.find(m=>m.path===x.path);if(m){m.selection=x.chosen;m.prefs=x.prefs}}
  if(x.error)error=x.error
  if(x.finished){
    busy=false
    if(items.find(m=>m.path===selected)?.h[2])selected=''
+   if(refresh){clearTimeout(refresh);refresh=null}
    notify(error);draw()
  }
 }
@@ -125,17 +139,24 @@ function picker(m,kind,j,group){
  }
  const pref=m.prefs?.[kind]
  const showSeriesPref=ep(m)&&pref&&key(pref)!==key(m.tracks.find(x=>x.index===current)||{})
- const option=(id,i,title,chosen)=>`<option value="${id}:${i}" ${chosen?'selected':''}>${esc(title)}</option>`
+ const option=(id,i,title,chosen)=>j?`<option value="${id}:${i}" ${chosen?'selected':''}>${esc(title)}</option>`:
+   `<button aria-pressed="${!!chosen}" onclick="setTrack('audio','${id}:${i}')">${esc(title)}</button>`
+ const choices=option(m.id,-1,t('Off','Выключено'),current===-1&&!showSeriesPref)+
+  [...list.values()].map(({x,id,n})=>option(id,x.index,[langs[x.lang]||x.lang,x.title||x.role,x.codec?.toUpperCase(),x.channels?x.channels+'ch':'',n?'#'+(n+1):'',id!==m.id?t('Other episodes','Другие серии'):''].filter(Boolean).join(' · '),showSeriesPref?key(pref)===key(x):id===m.id&&x.index===current)).join('')
+ if(!j)return `<div><small>${t('Audio','Озвучка')}</small><div class="episode-group">${choices}</div></div>`
  return `<label>${j?t('Subtitles','Субтитры'):t('Audio','Озвучка')}
  <select onchange="setTrack('${kind}',this.value)">
  ${current===-2&&!showSeriesPref?`<option disabled selected>${t('Unavailable · choose another','Нет дорожки · выберите другую')}</option>`:''}
- ${option(m.id,-1,t('Off','Выключено'),current===-1&&!showSeriesPref)}
- ${[...list.values()].map(({x,id,n})=>option(id,x.index,[langs[x.lang]||x.lang,x.title||x.role,x.codec?.toUpperCase(),x.channels?x.channels+'ch':'',n?'#'+(n+1):'',id!==m.id?t('Other episodes','Другие серии'):''].filter(Boolean).join(' · '),showSeriesPref?key(pref)===key(x):id===m.id&&x.index===current)).join('')}</select></label>`
+ ${choices}</select></label>`
 }
-function image(m){return m.picture?`<img alt="" src="data:image/jpeg;base64,${m.picture}">`:''}
-function tile(m,label,meta,active=false){
+const spoiler=m=>ep(m)&&m.name.episode!==1&&!m.h[0]&&!m.h[2]
+function image(m,lazy=false){
+ const src=m.resume||m.picture
+ return src?`<img alt="" decoding="async" ${lazy?'loading="lazy"':''} src="data:image/jpeg;base64,${src}">`:''
+}
+function tile(m,label,meta,active=false,current=false){
  return `<button class="tile ${active?'active':''}" onclick="choose(${m.id})" title="${esc(label)}">
- <div class="thumb">${image(m)}<span class="badge">${m.h[2]?'✓ ':''}${clock(m.duration)}</span>
+ <div class="thumb ${spoiler(m)?'spoiler':''}">${image(m,true)}${spoiler(m)?`<span class="spoiler-label">${t('Preview hidden','Кадр скрыт')}</span>`:''}<span class="badge">${current?t('You’re here','Вы здесь')+' · ':m.h[2]?'✓ ':''}${clock(m.duration)}</span>
  <div class="bar" style="width:${Math.min(100,100*m.h[0]/(m.duration||1))}%"></div></div><b>${esc(label)}</b><span class="meta">${esc(meta)}</span></button>`
 }
 function draw(){
@@ -152,9 +173,10 @@ function draw(){
    group.sort((a,b)=>a.name.season-b.name.season||a.name.episode-b.name.episode)
    const matches=group.filter(m=>[m.name.title,m.name.caption,ep(m),m.name.year].join(' ').toLowerCase().includes(term))
    if(!matches.length)continue
-   let m=matches.reduce((a,b)=>a.h[1]>=b.h[1]?a:b)
-   if(m.h[2])m=matches.slice(matches.indexOf(m)+1).find(x=>!x.h[2])||m
-   cards.push({m,group,matches,last:Math.max(...group.map(x=>x.h[1]))})
+   const recent=group.reduce((a,b)=>a.h[1]>=b.h[1]?a:b)
+   const current=recent.h[2]?group.slice(group.indexOf(recent)+1).find(x=>!x.h[2])||recent:recent
+   const m=matches.includes(current)?current:matches[0]
+   cards.push({m,group,matches,current,last:recent.h[1]})
  }
  cards.sort((a,b)=>b.last-a.last||a.m.name.title.localeCompare(b.m.name.title))
  if(!cards.length){
@@ -166,15 +188,15 @@ function draw(){
  const m=card.matches.find(m=>m.path===selected)||card.m,n=m.name,v=m.info
  const meta=[n.year,clock(m.duration),v.width&&`${v.width} × ${v.height}`,v.codec?.toUpperCase(),v.genre].filter(Boolean).map(esc).join(' &nbsp; · &nbsp; ')
  const offset=m.h[0]
- main.innerHTML=`<section class="hero">${image(m)}<div class="copy">
+ main.innerHTML=`<section class="hero ${spoiler(m)?'spoiler':''}">${image(m)}<div class="copy">
  <small>${offset?t('Continue watching','Продолжить просмотр'):ep(m)?t('Series','Сериал'):t('Movie','Фильм')}</small><h1>${esc(n.title)}</h1>
- <div class="meta">${meta}</div>${ep(m)?`<h3>${ep(m)} &nbsp; ${esc(n.caption)}</h3>`:''}
+ <div class="meta">${meta}</div>${ep(m)?`<h3>${ep(m)} &nbsp; ${esc(n.caption)}${m===card.current?`<span class="now">${m.h[0]?t('You’re here','Вы здесь'):t('Up next','Следующая серия')}</span>`:''}</h3>`:''}
  <div class="scope">${ep(m)?t('For the entire series · All seasons','Для всего сериала · Все сезоны'):t('For this movie','Для этого фильма')}</div>
- <div class="tracks row">${picker(m,'audio',0,card.group)}${picker(m,'subtitle',1,card.group)}</div>
+ ${picker(m,'audio',0,card.group)}<div class="tracks row">${picker(m,'subtitle',1,card.group)}</div>
  <div class="actions row"><button class="primary" onclick="play(${m.id})">▶ &nbsp;${offset?t('Resume at ','С ')+clock(offset):m.h[2]?t('Watch again','Смотреть снова'):t('Play','Смотреть')}</button>
  ${offset?`<button onclick="play(${m.id},true)">${t('Start over','С начала')}</button>`:''}
  <button onclick="info(${m.id})">${t('Details & tracks','О файле и дорожках')}</button></div></div></section>
- <section>${ep(m)?`<h2>${t('Episodes','Серии')}</h2><div class="episodes">${card.group.map(x=>tile(x,x.name.caption||ep(x),ep(x)+(x.h[0]?' · '+clock(x.h[0]):''),m===x)).join('')}</div>`:''}
+ <section>${ep(m)?`<h2>${t('Episodes','Серии')}</h2><div class="episodes">${card.group.map(x=>tile(x,x.name.caption||ep(x),ep(x)+(x.h[0]?' · '+clock(x.h[0]):''),m===x,card.current===x&&!x.h[2])).join('')}</div>`:''}
  <h2>${t(['All titles','Movies','Series'],['Вся медиатека','Фильмы','Сериалы'])[mode]}</h2><div class="shelf">${cards.map(c=>tile(c.m,c.m.name.title,ep(c.m)?`${t('Series · Episodes','Сериал · Серий')}: ${c.group.length}`:[t('Movie','Фильм'),c.m.name.year].filter(Boolean).join(' · '))).join('')}</div></section>`
  const active=$('.active'); if(active)active.parentNode.scrollLeft=active.offsetLeft-active.parentNode.offsetLeft-70
 }
