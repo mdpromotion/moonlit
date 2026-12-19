@@ -66,6 +66,7 @@ mp.register_event('file-loaded',function()
     end
     active=true
     emit('ready',1)
+    mp.add_timeout(0.35,function() emit('focus',1) end)
     mp.observe_property('aid','native',function() remember('aid') end)
     mp.observe_property('sid','native',function() remember('sid') end)
     resume()
@@ -83,3 +84,7 @@ mp.register_event('end-file',function(e)
 end)
 mp.add_forced_key_binding('a','audio',function() menu('aid') end)
 mp.add_forced_key_binding('s','subtitles',function() menu('sid') end)
+local function toggle() emit('toggle',1) end
+mp.add_forced_key_binding('f','fullscreen',toggle)
+mp.add_forced_key_binding('MBTN_LEFT_DBL','double-click',toggle)
+mp.add_forced_key_binding('ESC','window',function() emit('window',1) end)

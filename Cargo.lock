@@ -2062,6 +2062,7 @@ dependencies = [
  "serde_json",
  "tao",
  "walkdir",
+ "windows-sys 0.61.2",
  "wry",
 ]
 

@@ -33,8 +33,28 @@ fn select(wanted: &Option<Track>, previous: Option<&Option<Track>>, tracks: &[Tr
     }
 }
 
-pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
-    session(db, m, restart, &[])
+pub fn play(
+    db: &Connection,
+    m: Media,
+    restart: bool,
+    hwnd: isize,
+    send: impl Fn(&str),
+) -> Result<()> {
+    let title = if let (Some(s), Some(e)) = (m.name.season, m.name.episode) {
+        format!("{}   ·   S{s:02}E{e:02}   {}", m.name.title, m.name.caption)
+    } else {
+        m.name.title.clone()
+    };
+    session_events(
+        db,
+        m,
+        restart,
+        &[
+            &format!("--wid={hwnd}"),
+            &format!("--force-media-title={title}"),
+        ],
+        send,
+    )
 }
 
 fn prepare(db: &Connection, m: &Media) -> Result<(Choices, Choices, Selection, Selection)> {
@@ -117,7 +137,17 @@ pub fn choose(db: &Connection, m: &Media, kind: &str, index: i64) -> Result<()> 
     tx.commit()?;
     Ok(())
 }
+#[cfg(test)]
 fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result<()> {
+    session_events(db, m, restart, options, |_| {})
+}
+fn session_events(
+    db: &Connection,
+    m: Media,
+    restart: bool,
+    options: &[&str],
+    send: impl Fn(&str),
+) -> Result<()> {
     let (pos, _, done) = history(db, &m.path)?;
     let start = if restart || done { 0. } else { pos };
     let saved = pref(db, &m.scope)?;
@@ -137,7 +167,9 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
             "--no-input-terminal",
             "--no-msg-color",
             "--msg-level=all=no,cinema=info",
-            "--autofit=88%x86%",
+            "--no-window-dragging",
+            "--no-border",
+            "--no-title-bar",
             "--hwdec=auto-safe",
             "--title=Promotion Cinema — ${media-title}",
         ])
@@ -163,7 +195,11 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
             continue;
         };
         match key {
-            "ready" => ready = true,
+            "ready" => {
+                ready = true;
+                send(key)
+            }
+            "toggle" | "window" | "focus" => send(key),
             "pos" if !complete => progress(db, &m.path, value.parse()?, false)?,
             "done" => {
                 complete = true;

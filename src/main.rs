@@ -12,9 +12,38 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    window::WindowBuilder,
+    platform::windows::WindowExtWindows,
+    window::{Fullscreen, WindowBuilder},
+};
+use windows_sys::{
+    Win32::UI::{
+        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+        WindowsAndMessaging::{FindWindowExW, PostMessageW, WM_CLOSE},
+    },
+    core::w,
 };
 use wry::{WebContext, WebViewBuilder};
+
+fn video_window(parent: isize, close: bool) {
+    // mpv disables input on an embedded child by default. Give the child focus
+    // only after file-loaded, and never retain its handle between sessions.
+    unsafe {
+        let child = FindWindowExW(
+            parent as _,
+            std::ptr::null_mut(),
+            w!("mpv"),
+            std::ptr::null(),
+        );
+        if !child.is_null() {
+            if close {
+                PostMessageW(child, WM_CLOSE, 0, 0);
+            } else {
+                EnableWindow(child, 1);
+                SetFocus(child);
+            }
+        }
+    }
+}
 
 fn main() {
     if let Err(e) = run() {
@@ -36,6 +65,7 @@ fn run() -> Result<()> {
         .with_min_inner_size(LogicalSize::new(780, 600))
         .build(&events)?;
     let proxy = events.create_proxy();
+    let hwnd = window.hwnd();
     let (tx, rx) = mpsc::channel::<Value>();
     thread::spawn(move || {
         let emit = |v: Value| {
@@ -106,7 +136,10 @@ fn run() -> Result<()> {
                             return Ok(());
                         }
                         emit(json!({"playing":true}));
-                        let result = player::play(&db, media, req["restart"] == true);
+                        let result =
+                            player::play(&db, media, req["restart"] == true, hwnd, |action| {
+                                emit(json!({"video":action}))
+                            });
                         emit(json!({"playing":false}));
                         result?;
                     }
@@ -139,8 +172,25 @@ fn run() -> Result<()> {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(data) => {
+                if let Some(action) = data["video"].as_str() {
+                    if action == "toggle" || action == "window" {
+                        let enter = action == "toggle" && window.fullscreen().is_none();
+                        window.set_fullscreen(enter.then_some(Fullscreen::Borderless(None)));
+                    }
+                    video_window(hwnd, closing);
+                    return;
+                }
                 if let Some(state) = data["playing"].as_bool() {
                     playing = state;
+                    if playing {
+                        let _ = view.focus_parent();
+                        let _ = view.set_visible(false);
+                        window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                    } else {
+                        window.set_fullscreen(None);
+                        let _ = view.set_visible(true);
+                        let _ = view.focus();
+                    }
                     if closing && !playing {
                         *flow = ControlFlow::Exit;
                     }
@@ -154,7 +204,7 @@ fn run() -> Result<()> {
             } => {
                 if playing {
                     closing = true;
-                    window.set_visible(false);
+                    video_window(hwnd, true);
                 } else {
                     *flow = ControlFlow::Exit
                 }
