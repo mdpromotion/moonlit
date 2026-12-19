@@ -27,7 +27,7 @@ local function remember(key)
 end
 local layer = mp.create_osd_overlay('ass-events')
 local panel, cursor, scroll, until_time, hover, seek, drag
-local function wake() until_time=mp.get_time()+2.8 end
+local function wake() until_time=mp.get_time()+1.6 end
 local function menu(key)
     wake()
     if panel and pending[panel] then return end
@@ -117,6 +117,8 @@ local function dismiss()
     wake()
 end
 local accent,white,dim,base,chip='F0BD3D','FCF8F6','CFBFB1','1B1511','2B2119'
+-- ASS alpha: 00 is opaque, FF is fully transparent.
+local fade={button=0x30,title=0x4A,bar=0x28,panel=0x1C,tooltip=0x1C}
 local function draw()
     hover=nil
     if not active then return end
@@ -159,13 +161,13 @@ local function draw()
     local y=bottom-42
     local pos,dur=mp.get_property_number('time-pos',0),mp.get_property_number('duration',0)
     local function back() mp.commandv('quit') end
-    box(x,22,148,46,13,base,15)
+    box(x,22,148,46,13,base,fade.button)
     local over=hit(x,22,148,46,back)
     text(x+74,45,tr('‹   Library','‹   Медиатека'),20,over and white or accent,5)
     local title=mp.get_property('media-title','Promotion Cinema')
     if #title<74 then
         local width=math.min(W-2*x-175,math.max(215,#title*10+40))
-        box(x+160,22,width,46,13,base,30)
+        box(x+160,22,width,46,13,base,fade.title)
         text(x+160+width/2,45,title,18,white,5)
     end
     if paused and not next(pending) then
@@ -174,7 +176,7 @@ local function draw()
         text(W/2,H/2,'▶',34,white,5)
         hit(bx,by,98,68,pause)
     end
-    box(x,bottom-48,right-x,48,9,base,9)
+    box(x,bottom-48,right-x,48,9,base,fade.bar)
     local left,finish=x+71,right-490
     local length=finish-left
     local fraction=math.min(1,math.max(0,(mx-left)/length))
@@ -190,7 +192,7 @@ local function draw()
     box(left,line-3,length*progress,6,3,accent)
     box(left+length*progress-5,line-5,10,10,5,accent)
     if onbar or drag then
-        box(mx-47,line-62,94,34,9,base)
+        box(mx-47,line-62,94,34,9,base,fade.tooltip)
         text(mx,line-45,clock(dur*fraction),17,accent,5)
     end
     button(x+6,y,54,paused and '▶' or '❚❚',pause,true)
@@ -209,7 +211,7 @@ local function draw()
     button(right-387,y,45,'⚙',function() menu('settings') end)
     if panel=='settings' then
         local bx,by=right-305,y-184
-        box(bx,by,299,176,12,base)
+        box(bx,by,299,176,12,base,fade.panel)
         hit(bx,by,299,176,function() end)
         text(bx+17,by+23,tr('Playback settings','Настройки плеера'),20)
         local speed=mp.get_property_number('speed',1)
@@ -237,7 +239,7 @@ local function draw()
         scroll=math.min(cursor,math.max(scroll,cursor-count+1))
         local height=count*42+(pending[key] and 106 or 70)
         local bx,by=right-490,y-11-height
-        box(bx,by,490,height,17,base,3)
+        box(bx,by,490,height,17,base,fade.panel)
         hit(bx,by,490,height,function() end)
         text(bx+22,by+29,names[key],24,white)
         text(right-21,by+29,(cursor+1)..' / '..(#list+1)..'     ↑  ↓    Enter',16,dim,6)

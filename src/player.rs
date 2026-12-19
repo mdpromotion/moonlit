@@ -170,7 +170,7 @@ fn session_events(
             "--msg-level=all=no,cinema=info",
             "--no-window-dragging",
             "--no-osc",
-            "--cursor-autohide=2600",
+            "--cursor-autohide=1600",
             "--osd-bar=no",
             "--no-border",
             "--no-title-bar",
