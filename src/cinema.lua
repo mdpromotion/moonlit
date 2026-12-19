@@ -34,7 +34,7 @@ local function menu(key, next_step)
         if t.id == mp.get_property_number(key) then selected = i+1 end
     end
     input.select({
-        prompt = names[key] .. (pending[key] and ': сохранённая дорожка недоступна. Выберите замену' or ''),
+        prompt = names[key] .. (pending[key] and ': нет совпадения. Выберите замену для этой серии или файла' or ''),
         items = rows, default_item = selected,
         submit = function(i)
             mp.set_property(key, i == 1 and 'no' or tostring(list[i-1].id))

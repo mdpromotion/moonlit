@@ -80,7 +80,11 @@ function receive(x){
  if(x.roots){roots=x.roots;items=[]}
  if(x.media){items.push({...x.media,h:x.history,prefs:x.prefs,id:items.length});if(!refresh)refresh=setTimeout(()=>{draw();refresh=null},220)}
  if(x.error)error=x.error
- if(x.finished){busy=false;notify(error);draw()}
+ if(x.finished){
+   busy=false
+   if(items.find(m=>m.path===selected)?.h[2])selected=''
+   notify(error);draw()
+ }
 }
 function filter(n){mode=n;selected='';draw();scrollTo(0,0)}
 function choose(i){selected=items[i].path;draw();scrollTo({top:0,behavior:'smooth'})}
