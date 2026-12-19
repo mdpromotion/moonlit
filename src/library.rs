@@ -29,10 +29,18 @@ pub fn db() -> Result<Connection> {
 pub fn init(db: Connection) -> Result<Connection> {
     db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
         CREATE TABLE IF NOT EXISTS media(path TEXT PRIMARY KEY,stamp TEXT,data TEXT);
         CREATE TABLE IF NOT EXISTS progress(path TEXT PRIMARY KEY,seconds REAL,updated INTEGER,done INTEGER);
         CREATE TABLE IF NOT EXISTS preferences(scope TEXT PRIMARY KEY,data TEXT);")?;
     Ok(db)
+}
+pub fn russian(db: &Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key='language' AND value='ru')",
+        [],
+        |r| r.get(0),
+    )?)
 }
 pub fn folders(db: &Connection) -> Result<Vec<String>> {
     Ok(db
@@ -104,18 +112,14 @@ fn probe(path: &Path) -> Result<Media> {
         ])
         .arg(path)
         .output()
-        .context("Требуется ffprobe.exe (FFmpeg)")?;
-    ensure!(
-        out.status.success(),
-        "Не удалось прочитать {}",
-        path.display()
-    );
+        .context("Missing ffprobe.exe (FFmpeg)")?;
+    ensure!(out.status.success(), "Could not read {}", path.display());
     let data: Value = serde_json::from_slice(&out.stdout)?;
-    let streams = data["streams"].as_array().context("Нет потоков")?;
+    let streams = data["streams"].as_array().context("No streams found")?;
     let v = streams
         .iter()
         .find(|t| t["codec_type"] == "video" && t["disposition"]["attached_pic"] != 1)
-        .context("Нет видео")?;
+        .context("No video stream")?;
     let f = &data["format"];
     let mut tags = serde_json::Map::new();
     if let Some(fields) = f["tags"].as_object() {

@@ -43,11 +43,25 @@ fn run() -> Result<()> {
         };
         for req in rx {
             let result = (|| -> Result<()> {
+                let ru = library::russian(&db)?;
+                emit(json!({"ru":ru}));
                 let path = req["path"].as_str().unwrap_or_default();
                 match req["action"].as_str() {
+                    Some("language") => {
+                        db.execute(
+                            "INSERT OR REPLACE INTO settings VALUES('language',?)",
+                            [if ru { "en" } else { "ru" }],
+                        )?;
+                        emit(json!({"ru":!ru}));
+                        return Ok(());
+                    }
                     Some("add") => {
                         if let Some(dir) = rfd::FileDialog::new()
-                            .set_title("Добавить в медиатеку")
+                            .set_title(if ru {
+                                "Добавить в медиатеку"
+                            } else {
+                                "Add to library"
+                            })
                             .pick_folder()
                         {
                             db.execute(
@@ -68,7 +82,7 @@ fn run() -> Result<()> {
                                     [path],
                                     |r| r.get::<_, bool>(0)
                                 )?,
-                            "Файл вне медиатеки"
+                            "File outside the library"
                         );
                         let media = library::load(&db, file)?;
                         emit(json!({"playing":true}));

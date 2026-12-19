@@ -48,7 +48,13 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
     };
     let saved = pref(db, &m.scope)?;
     let mut choices = saved.clone().unwrap_or_else(|| Choices {
-        audio: default("audio").or_else(|| m.tracks.iter().find(|t| t.kind == "audio").cloned()),
+        audio: m
+            .tracks
+            .iter()
+            .find(|t| t.kind == "audio" && t.lang == "en" && t.role.is_empty())
+            .cloned()
+            .or_else(|| default("audio"))
+            .or_else(|| m.tracks.iter().find(|t| t.kind == "audio").cloned()),
         subtitle: default("subtitle"),
     });
     let previous = if saved.is_none() {
@@ -67,6 +73,7 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
         &m.tracks,
     );
     let (aid, sid) = (audio.index, subs.index);
+    let ru = i32::from(russian(db)?);
     let mut local = previous.unwrap_or_else(|| choices.clone());
     let script = home().join("cinema.lua");
     std::fs::write(&script, include_str!("cinema.lua"))?;
@@ -86,14 +93,16 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
             "--title=Promotion Cinema — ${media-title}",
         ])
         .arg(format!("--script={}", script.display()))
-        .arg(format!("--script-opts=cinema-aid={aid},cinema-sid={sid}"))
+        .arg(format!(
+            "--script-opts=cinema-aid={aid},cinema-sid={sid},cinema-ru={ru}"
+        ))
         .arg(format!("--start={start:.3}"))
         .args(options)
         .arg("--")
         .arg(&m.path)
         .stdout(Stdio::piped())
         .spawn()
-        .context("Не найден mpv.com")?;
+        .context("Missing mpv.com")?;
     let mut ready = false;
     let mut complete = false;
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
@@ -134,7 +143,7 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
     }
     ensure!(
         child.wait()?.success() && ready,
-        "mpv не смог воспроизвести файл"
+        "mpv could not play this file"
     );
     Ok(())
 }

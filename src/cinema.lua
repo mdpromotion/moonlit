@@ -1,9 +1,10 @@
 local input = require 'mp.input'
-local opt = {aid=-1, sid=-1}
+local opt = {aid=-1, sid=-1, ru=0}
 require('mp.options').read_options(opt, 'cinema')
+local function tr(en,ru) return opt.ru == 1 and ru or en end
 local kind = {aid='audio', sid='sub'}
-local names = {aid='Озвучка', sid='Субтитры'}
-local langs = {ru='Русский',rus='Русский',en='English',eng='English',uk='Українська'}
+local names = {aid=tr('Audio','Озвучка'), sid=tr('Subtitles','Субтитры')}
+local langs = {ru=tr('Russian','Русский'),rus=tr('Russian','Русский'),en='English',eng='English',uk='Українська'}
 local active, last, pending = false, nil, {}
 
 local function emit(key, value)
@@ -26,7 +27,7 @@ local function remember(key)
 end
 local function menu(key, next_step)
     local list = tracks(key)
-    local rows, selected = {'Выключить'}, 1
+    local rows, selected = {tr('Off','Выключить')}, 1
     for i,t in ipairs(list) do
         rows[i+1] = table.concat({langs[t.lang] or t.lang or ('№ '..t.id),
             t.title or '', t.codec or '', t['demux-channel-count'] and t['demux-channel-count']..' ch' or '',
@@ -34,7 +35,7 @@ local function menu(key, next_step)
         if t.id == mp.get_property_number(key) then selected = i+1 end
     end
     input.select({
-        prompt = names[key] .. (pending[key] and ': нет совпадения. Выберите замену для этой серии или файла' or ''),
+        prompt = names[key] .. (pending[key] and tr(': track unavailable. Choose a replacement',': нет совпадения. Выберите замену') or ''),
         items = rows, default_item = selected,
         submit = function(i)
             mp.set_property(key, i == 1 and 'no' or tostring(list[i-1].id))
@@ -49,11 +50,11 @@ local function resume()
         if pending[key] then menu(key,resume); return end
     end
     mp.set_property_native('pause',false)
-    mp.osd_message('A  Озвучка     S  Субтитры     F  Во весь экран', 4)
+    mp.osd_message(tr('A  Audio     S  Subtitles     F  Fullscreen','A  Озвучка     S  Субтитры     F  Во весь экран'), 4)
 end
 mp.register_event('file-loaded',function()
     if active then mp.commandv('quit'); return end
-    for key,index in pairs(opt) do
+    for key,index in pairs({aid=opt.aid,sid=opt.sid}) do
         local id = 'no'
         if index >= 0 then
             pending[key] = true

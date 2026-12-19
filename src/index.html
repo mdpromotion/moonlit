@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><meta charset="utf-8">
+<html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
 <title>Promotion Cinema</title>
 <style>
@@ -17,7 +17,8 @@ header{padding:0 var(--pad);height:78px;background:#0c0f16;position:sticky;top:0
 nav{gap:0}nav button{background:none;color:var(--dim);padding:10px 12px;font-size:14px}
 nav .on{color:white;background:#ffffff0d}
 input{width:clamp(130px,17vw,310px);margin-left:auto;font-size:14px}
-header>button{margin-left:-2vw}
+header>button{margin-left:-2vw;padding-inline:12px}
+@media(max-width:1060px){header{gap:15px}header>button{margin-left:0}nav button{padding-inline:7px}}
 svg{vertical-align:middle}
 section,footer{padding:0 var(--pad)}
 .hero{min-height:374px;position:relative;display:flex;align-items:center;isolation:isolate;padding-block:44px;background:linear-gradient(110deg,#141c29,#153336)}
@@ -56,12 +57,13 @@ dialog p{margin:5px 0}
 </style>
 <header>
 <div class="brand"><svg width="35" height="38" viewBox="0 0 36 38"><path fill="#92efd7" d="M3 34V7Q3 0 10 4L31 16Q37 19 31 23L14 33V25L24 19 10 11V30Z"/></svg><div>Promotion <span>Cinema</span></div></div>
-<nav><button onclick="filter(0)">Медиатека</button><button onclick="filter(1)">Фильмы</button><button onclick="filter(2)">Сериалы</button></nav>
-<input id="query" type="search" placeholder="Поиск по названию" oninput="draw()">
-<button onclick="folders()" title="Папки медиатеки">＋ Папки</button>
+<nav><button onclick="filter(0)">Library</button><button onclick="filter(1)">Movies</button><button onclick="filter(2)">Series</button></nav>
+<input id="query" type="search" placeholder="Search titles" oninput="draw()">
+<button id="folders" onclick="folders()">＋ Folders</button>
+<button id="language" onclick="request('language')" title="Switch language / Сменить язык">RU</button>
 </header>
 <main></main>
-<footer>Promotion Software &nbsp; · &nbsp; A — озвучка &nbsp; · &nbsp; S — субтитры &nbsp; · &nbsp; Пробел — пауза &nbsp; · &nbsp; F — полный экран</footer>
+<footer></footer>
 <dialog></dialog><div id="notice"></div>
 <script>
 const $=q=>document.querySelector(q), main=$('main'), dialog=$('dialog')
@@ -69,14 +71,25 @@ const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const clock=n=>[Math.floor(n/3600)||null,Math.floor(n/60)%60,Math.floor(n)%60].filter(x=>x!==null).map(x=>String(x).padStart(2,'0')).join(':')
 const ep=m=>m.name.episode!=null?`S${String(m.name.season).padStart(2,'0')}E${String(m.name.episode).padStart(2,'0')}`:''
 let items=[],roots=[],selected='',mode=0,busy=false,error='',timer,refresh
+let ru=false
+const t=(en,rus)=>ru?rus:en
+function translate(){
+ document.documentElement.lang=t('en','ru')
+ document.querySelectorAll('nav button').forEach((b,i)=>b.textContent=t(['Library','Movies','Series'],['Медиатека','Фильмы','Сериалы'])[i])
+ $('#query').placeholder=t('Search titles','Поиск по названию')
+ $('#folders').textContent=t('＋ Folders','＋ Папки')
+ $('#language').textContent=t('RU','EN')
+ $('footer').textContent='Promotion Software   ·   '+t('A — Audio   ·   S — Subtitles   ·   Space — Pause   ·   F — Fullscreen','A — Озвучка   ·   S — Субтитры   ·   Пробел — Пауза   ·   F — Полный экран')
+}
 function notify(s){clearTimeout(timer);$('#notice').textContent=s;timer=setTimeout(()=>$('#notice').textContent='',6000)}
 function request(action,path='',restart=false){
- if(busy)return notify('Дождитесь завершения операции или закройте окно плеера')
+ if(busy)return notify(t('Wait for the scan to finish or close the player','Дождитесь завершения операции или закройте окно плеера'))
  dialog.close(); busy=true;error=''
- notify(action==='play'?'Плеер открыт отдельно · A — звук, S — субтитры':'Обновляем медиатеку…')
+ if(action!=='language')notify(action==='play'?t('A — Audio · S — Subtitles','A — звук, S — субтитры'):t('Updating library…','Обновляем медиатеку…'))
  window.ipc.postMessage(JSON.stringify({action,path,restart}))
 }
 function receive(x){
+ if(typeof x.ru==='boolean'){ru=x.ru;translate()}
  if(x.roots){roots=x.roots;items=[]}
  if(x.media){items.push({...x.media,h:x.history,prefs:x.prefs,id:items.length});if(!refresh)refresh=setTimeout(()=>{draw();refresh=null},220)}
  if(x.error)error=x.error
@@ -115,34 +128,34 @@ function draw(){
  }
  cards.sort((a,b)=>b.last-a.last||a.m.name.title.localeCompare(b.m.name.title))
  if(!cards.length){
-   main.innerHTML=`<section class="hero"><div><small>Promotion Cinema</small><h1>${items.length?'Ничего не найдено':busy?'Ищем видео…':'Ваша медиатека'}</h1>
-   <p>${items.length?'Измените запрос или выберите другой раздел.':'Добавьте папку с фильмами и сериалами. История просмотра останется на компьютере.'}</p>
-   <button class="primary" onclick="request('add')">＋ Добавить папку</button></div></section>`;return
+   main.innerHTML=`<section class="hero"><div><small>Promotion Cinema</small><h1>${items.length?t('No results','Ничего не найдено'):busy?t('Scanning…','Ищем видео…'):t('Your library','Ваша медиатека')}</h1>
+   <p>${items.length?t('Try a different title or section.','Измените запрос или выберите другой раздел.'):t('Add a folder of movies and series. Your watch history stays on this computer.','Добавьте папку с фильмами и сериалами. История просмотра останется на компьютере.')}</p>
+   <button class="primary" onclick="request('add')">＋ ${t('Add folder','Добавить папку')}</button></div></section>`;return
  }
  const card=cards.find(c=>c.matches.some(m=>m.path===selected))||cards[0]
  const m=card.matches.find(m=>m.path===selected)||card.m,n=m.name,v=m.info
  const meta=[n.year,clock(m.duration),v.width&&`${v.width} × ${v.height}`,v.codec?.toUpperCase(),v.genre].filter(Boolean).map(esc).join(' &nbsp; · &nbsp; ')
  const offset=m.h[0]
  main.innerHTML=`<section class="hero">${image(m)}<div class="copy">
- <small>${offset?'Продолжить просмотр':ep(m)?'Сериал':'Фильм'}</small><h1>${esc(n.title)}</h1>
+ <small>${offset?t('Continue watching','Продолжить просмотр'):ep(m)?t('Series','Сериал'):t('Movie','Фильм')}</small><h1>${esc(n.title)}</h1>
  <div class="meta">${meta}</div>${ep(m)?`<h3>${ep(m)} &nbsp; ${esc(n.caption)}</h3>`:''}
- <div class="actions row"><button class="primary" onclick="play(${m.id})">▶ &nbsp;${offset?'С '+clock(offset):m.h[2]?'Смотреть снова':'Смотреть'}</button>
- ${offset?`<button onclick="play(${m.id},true)">С начала</button>`:''}
- <button onclick="info(${m.id})">О файле и дорожках</button></div></div></section>
- <section>${ep(m)?`<h2>Серии</h2><div class="episodes">${card.group.map(x=>tile(x,x.name.caption||ep(x),ep(x)+(x.h[0]?' · с '+clock(x.h[0]):''),m===x)).join('')}</div>`:''}
- <h2>${['Вся медиатека','Фильмы','Сериалы'][mode]}</h2><div class="shelf">${cards.map(c=>tile(c.m,c.m.name.title,ep(c.m)?`Сериал · Серий: ${c.group.length}`:['Фильм',c.m.name.year].filter(Boolean).join(' · '))).join('')}</div></section>`
+ <div class="actions row"><button class="primary" onclick="play(${m.id})">▶ &nbsp;${offset?t('Resume at ','С ')+clock(offset):m.h[2]?t('Watch again','Смотреть снова'):t('Play','Смотреть')}</button>
+ ${offset?`<button onclick="play(${m.id},true)">${t('Start over','С начала')}</button>`:''}
+ <button onclick="info(${m.id})">${t('Details & tracks','О файле и дорожках')}</button></div></div></section>
+ <section>${ep(m)?`<h2>${t('Episodes','Серии')}</h2><div class="episodes">${card.group.map(x=>tile(x,x.name.caption||ep(x),ep(x)+(x.h[0]?' · '+clock(x.h[0]):''),m===x)).join('')}</div>`:''}
+ <h2>${t(['All titles','Movies','Series'],['Вся медиатека','Фильмы','Сериалы'])[mode]}</h2><div class="shelf">${cards.map(c=>tile(c.m,c.m.name.title,ep(c.m)?`${t('Series · Episodes','Сериал · Серий')}: ${c.group.length}`:[t('Movie','Фильм'),c.m.name.year].filter(Boolean).join(' · '))).join('')}</div></section>`
  const active=$('.active'); if(active)active.parentNode.scrollLeft=active.offsetLeft-active.parentNode.offsetLeft-70
 }
 function show(body){dialog.innerHTML='<button onclick="dialog.close()">✕</button>'+body;dialog.showModal()}
 function folders(){
- show(`<h2>Папки медиатеки</h2>${roots.map((r,i)=>`<div class="row"><span>${esc(r)}</span><button onclick="request('remove',roots[${i}])">Убрать</button></div>`).join('')}
- <p>Удаление папки из списка не затрагивает видео на диске.</p><div class="row"><button class="primary" onclick="request('add')">＋ Добавить</button><button onclick="request('scan')">Обновить</button></div>`)
+ show(`<h2>${t('Library folders','Папки медиатеки')}</h2>${roots.map((r,i)=>`<div class="row"><span>${esc(r)}</span><button onclick="request('remove',roots[${i}])">${t('Remove','Убрать')}</button></div>`).join('')}
+ <p>${t('Removing a folder leaves your files on disk.','Удаление папки из списка не затрагивает видео на диске.')}</p><div class="row"><button class="primary" onclick="request('add')">＋ ${t('Add','Добавить')}</button><button onclick="request('scan')">${t('Refresh','Обновить')}</button></div>`)
 }
 function info(i){
- const m=items[i],v=m.info,[a,b]=String(v.fps).split('/'),lang={en:'English',ru:'Русский',uk:'Українська',und:'Без языка'}
+ const m=items[i],v=m.info,[a,b]=String(v.fps).split('/'),lang={en:'English',ru:t('Russian','Русский'),uk:'Українська',und:t('Unknown','Без языка')}
  const track=t=>[lang[t.lang]||t.lang,t.title,t.codec,t.channels?t.channels+' ch':'',t.role].filter(Boolean).map(esc).join(' · ')
- show(`<h2>${esc(m.name.title)} ${ep(m)}</h2><p>${esc(m.path)}</p><p>${[v.size&&(v.size/1073741824).toFixed(2)+' ГБ',+b&&(a/b).toFixed(2)+' fps',v.bitrate&&(v.bitrate/1e6).toFixed(1)+' Мбит/с',v.color,v.chapters&&'Глав: '+v.chapters,v.director,v.summary].filter(Boolean).map(esc).join(' · ')}</p>`+
- ['audio','subtitle'].map((k,j)=>`<h3>${j?'S · Субтитры':'A · Озвучка'}</h3>`+m.tracks.filter(t=>t.kind===k).map(t=>`<p>${track(t)}</p>`).join('')+(m.prefs?`Сохранено: ${m.prefs[k]?track(m.prefs[k]):'выключено'}`:'')).join('')+'<p>Нажмите A или S в плеере, чтобы изменить выбор.</p>')
+ show(`<h2>${esc(m.name.title)} ${ep(m)}</h2><p>${esc(m.path)}</p><p>${[v.size&&(v.size/1073741824).toFixed(2)+' GiB',+b&&(a/b).toFixed(2)+' fps',v.bitrate&&(v.bitrate/1e6).toFixed(1)+' Mbps',v.color,v.chapters&&t('Chapters: ','Глав: ')+v.chapters,v.director,v.summary].filter(Boolean).map(esc).join(' · ')}</p>`+
+ ['audio','subtitle'].map((k,j)=>`<h3>${j?t('S · Subtitles','S · Субтитры'):t('A · Audio','A · Озвучка')}</h3>`+m.tracks.filter(t=>t.kind===k).map(t=>`<p>${track(t)}</p>`).join('')+(m.prefs?`${t('Saved','Сохранено')}: ${m.prefs[k]?track(m.prefs[k]):t('Off','выключено')}`:'')).join('')+`<p>${t('Use Audio or Subtitles in the player to change tracks.','Нажмите A или S в плеере, чтобы изменить выбор.')}</p>`)
 }
 request('scan')
 </script></html>
