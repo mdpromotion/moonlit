@@ -117,8 +117,35 @@ fn probe(path: &Path) -> Result<Media> {
         .find(|t| t["codec_type"] == "video" && t["disposition"]["attached_pic"] != 1)
         .context("Нет видео")?;
     let f = &data["format"];
-    let tags = &f["tags"];
+    let mut tags = serde_json::Map::new();
+    if let Some(fields) = f["tags"].as_object() {
+        for (k, v) in fields {
+            tags.insert(k.to_lowercase(), v.clone());
+        }
+    }
+    let tags = Value::Object(tags);
     let mut name = name::parse(path, tags["title"].as_str().unwrap_or_default());
+    if let Some(show) = tags["show"]
+        .as_str()
+        .or(tags["tvshow"].as_str())
+        .filter(|s| !s.trim().is_empty())
+        && let Some(number) = tags["episode_sort"]
+            .as_str()
+            .or(tags["episode_id"].as_str())
+            .and_then(|s| s.parse().ok())
+            .or(name.episode)
+    {
+        name.title = show.to_string();
+        name.episode = Some(number);
+        name.season = tags["season_number"]
+            .as_str()
+            .and_then(|s| s.parse().ok())
+            .or(name.season)
+            .or(Some(1));
+        if name.caption.is_empty() {
+            name.caption = tags["title"].as_str().unwrap_or_default().to_owned();
+        }
+    }
     if name.year.is_none() {
         name.year = tags["date"]
             .as_str()
@@ -181,7 +208,7 @@ fn probe(path: &Path) -> Result<Media> {
 pub fn load(db: &Connection, path: &Path) -> Result<Media> {
     let meta = path.metadata()?;
     let stamp = format!(
-        "v1:{}:{:?}",
+        "v2:{}:{:?}",
         meta.len(),
         meta.modified()?.duration_since(UNIX_EPOCH)?
     );

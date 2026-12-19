@@ -17,6 +17,7 @@ static EP: LazyLock<Regex> = LazyLock::new(|| {
 ).unwrap()
 });
 static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:19|20)\d{2}\b").unwrap());
+static PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\[[^\]]+\][ ._-]*)+").unwrap());
 static JUNK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"(?i)\b(?:\d{3,4}[pi]|4k|2160|uhd|hdr10?|dvdrip|b[dr]rip|bdrip|bdremux|blu[ -]?ray|remux|web[ -]?(?:dl|rip)|hdtv|amzn|nf|hevc|avc|[hx] ?26[45]|aac|ac3|ddp\d*|dts|multi|rip by|extended|proper|repack)\b"
@@ -47,7 +48,8 @@ fn split(s: &str) -> (String, Option<u16>) {
     }
 }
 pub fn parse(path: &Path, tag: &str) -> Name {
-    let stem = clean(&path.file_stem().unwrap_or_default().to_string_lossy());
+    let raw = path.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = clean(&PREFIX.replace(&raw, ""));
     let parent = |i| {
         clean(
             &path
@@ -59,7 +61,7 @@ pub fn parse(path: &Path, tag: &str) -> Name {
         )
     };
     let folder = parent(1);
-    let tag = clean(tag);
+    let tag = tag.replace(['.', '_'], " ");
     let mut season = None;
     let mut episode = None;
     let mut caption = String::new();
@@ -101,6 +103,19 @@ pub fn parse(path: &Path, tag: &str) -> Name {
         }
     }
     let (mut title, year) = split(&source);
+    if episode.is_none()
+        && (title.chars().all(|c| c.is_ascii_digit()) && title.len() != 4
+            || matches!(
+                title.to_lowercase().as_str(),
+                "movie" | "video" | "film" | "фильм" | "main"
+            )
+            || title.is_empty())
+    {
+        let tagged = split(&tag).0;
+        if !tagged.is_empty() {
+            title = tagged
+        }
+    }
     if episode.is_some() && title.ends_with(" US") {
         title.truncate(title.len() - 3);
     }
@@ -121,6 +136,14 @@ mod tests {
     use super::*;
     #[test]
     fn releases() {
+        assert_eq!(
+            parse(Path::new("[Release] Example.2024.WEB-DL.mkv"), "").title,
+            "Example"
+        );
+        assert_eq!(
+            parse(Path::new("movie.mp4"), "Example (2023)").title,
+            "Example"
+        );
         let n = parse(
             Path::new("Example.US.S01E02.Day.Two.1080p.AMZN.WEB-DL.mkv"),
             "Example 01x02 (Day Two!) - Group",
