@@ -141,8 +141,9 @@ function picker(m,kind,j,group){
  const showSeriesPref=ep(m)&&pref&&key(pref)!==key(m.tracks.find(x=>x.index===current)||{})
  const option=(id,i,title,chosen)=>j?`<option value="${id}:${i}" ${chosen?'selected':''}>${esc(title)}</option>`:
    `<button aria-pressed="${!!chosen}" onclick="setTrack('audio','${id}:${i}')">${esc(title)}</button>`
+ const label=(x,n)=>[langs[x.lang]||x.lang,x.title,x.role?.includes('forced')?t('forced','форс.'):'',x.role?.includes('hearing_impaired')?'SDH':'',n?'#'+(n+1):''].filter(Boolean).join(' · ')
  const choices=option(m.id,-1,t('Off','Выключено'),current===-1&&!showSeriesPref)+
-  [...list.values()].map(({x,id,n})=>option(id,x.index,[langs[x.lang]||x.lang,x.title||x.role,x.codec?.toUpperCase(),x.channels?x.channels+'ch':'',n?'#'+(n+1):'',id!==m.id?t('Other episodes','Другие серии'):''].filter(Boolean).join(' · '),showSeriesPref?key(pref)===key(x):id===m.id&&x.index===current)).join('')
+  [...list.values()].map(({x,id,n})=>option(id,x.index,label(x,n),showSeriesPref?key(pref)===key(x):id===m.id&&x.index===current)).join('')
  if(!j)return `<div><small>${t('Audio','Озвучка')}</small><div class="episode-group">${choices}</div></div>`
  return `<label>${j?t('Subtitles','Субтитры'):t('Audio','Озвучка')}
  <select onchange="setTrack('${kind}',this.value)">
@@ -186,16 +187,16 @@ function draw(){
  }
  const card=cards.find(c=>c.matches.some(m=>m.path===selected))||cards[0]
  const m=card.matches.find(m=>m.path===selected)||card.m,n=m.name,v=m.info
- const meta=[n.year,clock(m.duration),v.width&&`${v.width} × ${v.height}`,v.codec?.toUpperCase(),v.genre].filter(Boolean).map(esc).join(' &nbsp; · &nbsp; ')
+ const meta=[n.year,v.genre,clock(m.duration)].filter(Boolean).map(esc).join(' &nbsp; · &nbsp; ')
  const offset=m.h[0]
  main.innerHTML=`<section class="hero ${spoiler(m)?'spoiler':''}">${image(m)}<div class="copy">
  <small>${offset?t('Continue watching','Продолжить просмотр'):ep(m)?t('Series','Сериал'):t('Movie','Фильм')}</small><h1>${esc(n.title)}</h1>
  <div class="meta">${meta}</div>${ep(m)?`<h3>${ep(m)} &nbsp; ${esc(n.caption)}${m===card.current?`<span class="now">${m.h[0]?t('You’re here','Вы здесь'):t('Up next','Следующая серия')}</span>`:''}</h3>`:''}
- <div class="scope">${ep(m)?t('For the entire series · All seasons','Для всего сериала · Все сезоны'):t('For this movie','Для этого фильма')}</div>
+ <div class="scope">${ep(m)?t('Saved for all episodes','Сохранится для всех серий'):t('Saved for this movie','Сохранится для этого фильма')}</div>
  ${picker(m,'audio',0,card.group)}<div class="tracks row">${picker(m,'subtitle',1,card.group)}</div>
  <div class="actions row"><button class="primary" onclick="play(${m.id})">▶ &nbsp;${offset?t('Resume at ','С ')+clock(offset):m.h[2]?t('Watch again','Смотреть снова'):t('Play','Смотреть')}</button>
  ${offset?`<button onclick="play(${m.id},true)">${t('Start over','С начала')}</button>`:''}
- <button onclick="info(${m.id})">${t('Details & tracks','О файле и дорожках')}</button></div></div></section>
+ <button onclick="info(${m.id})">${t('Details','Подробнее')}</button></div></div></section>
  <section>${ep(m)?`<h2>${t('Episodes','Серии')}</h2><div class="episodes">${card.group.map(x=>tile(x,x.name.caption||ep(x),ep(x)+(x.h[0]?' · '+clock(x.h[0]):''),m===x,card.current===x&&!x.h[2])).join('')}</div>`:''}
  <h2>${t(['All titles','Movies','Series'],['Вся медиатека','Фильмы','Сериалы'])[mode]}</h2><div class="shelf">${cards.map(c=>tile(c.m,c.m.name.title,ep(c.m)?`${t('Series · Episodes','Сериал · Серий')}: ${c.group.length}`:[t('Movie','Фильм'),c.m.name.year].filter(Boolean).join(' · '))).join('')}</div></section>`
  const active=$('.active'); if(active)active.parentNode.scrollLeft=active.offsetLeft-active.parentNode.offsetLeft-70
@@ -206,10 +207,10 @@ function folders(){
  <p>${t('Removing a folder leaves your files on disk.','Удаление папки из списка не затрагивает видео на диске.')}</p><div class="row"><button class="primary" onclick="request('add')">＋ ${t('Add','Добавить')}</button><button onclick="request('scan')">${t('Refresh','Обновить')}</button></div>`)
 }
 function info(i){
- const m=items[i],v=m.info,[a,b]=String(v.fps).split('/'),lang={en:'English',ru:t('Russian','Русский'),uk:'Українська',und:t('Unknown','Без языка')}
- const track=t=>[lang[t.lang]||t.lang,t.title,t.codec,t.channels?t.channels+' ch':'',t.role].filter(Boolean).map(esc).join(' · ')
- show(`<h2>${esc(m.name.title)} ${ep(m)}</h2><p>${esc(m.path)}</p><p>${[v.size&&(v.size/1073741824).toFixed(2)+' GiB',+b&&(a/b).toFixed(2)+' fps',v.bitrate&&(v.bitrate/1e6).toFixed(1)+' Mbps',v.color,v.chapters&&t('Chapters: ','Глав: ')+v.chapters,v.director,v.summary].filter(Boolean).map(esc).join(' · ')}</p>`+
- ['audio','subtitle'].map((k,j)=>`<h3>${j?t('S · Subtitles','S · Субтитры'):t('A · Audio','A · Озвучка')}</h3>`+m.tracks.filter(t=>t.kind===k).map(t=>`<p>${track(t)}</p>`).join('')+(m.prefs?`${t('Saved','Сохранено')}: ${m.prefs[k]?track(m.prefs[k]):t('Off','выключено')}`:'')).join('')+`<p>${t('Use Audio or Subtitles in the player to change tracks.','Нажмите A или S в плеере, чтобы изменить выбор.')}</p>`)
+ const m=items[i],v=m.info,lang={en:'English',ru:t('Russian','Русский'),uk:'Українська',und:t('Unknown','Без языка')}
+ const track=x=>[lang[x.lang]||x.lang,x.title,x.role?.includes('forced')?t('forced','форс.'):'',x.role?.includes('hearing_impaired')?'SDH':''].filter(Boolean).map(esc).join(' · ')
+ show(`<h2>${esc(m.name.title)} ${ep(m)}</h2><p>${[m.name.year,v.genre,v.director].filter(Boolean).map(esc).join(' · ')}</p>${v.summary?`<p>${esc(v.summary)}</p>`:''}`+
+ ['audio','subtitle'].map((k,j)=>`<h3>${j?t('Subtitles','Субтитры'):t('Audio','Озвучка')}</h3>`+m.tracks.filter(x=>x.kind===k).map(x=>`<p>${track(x)}</p>`).join('')+(m.prefs?`${t('Saved','Сохранено')}: ${m.prefs[k]?track(m.prefs[k]):t('Off','выключено')}`:'')).join('')+`<p>${t('Use Audio or Subtitles in the player to change tracks.','Нажмите A или S в плеере, чтобы изменить выбор.')}</p>`)
 }
 request('scan')
 </script></html>
