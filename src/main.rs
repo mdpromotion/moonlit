@@ -1,8 +1,111 @@
+#![windows_subsystem = "windows"]
+
 mod library;
 mod name;
 mod player;
 mod tracks;
 
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{path::Path, sync::mpsc, thread};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::WindowBuilder,
+};
+use wry::{WebContext, WebViewBuilder};
+
 fn main() {
-    println!("Hello, world!");
+    if let Err(e) = run() {
+        rfd::MessageDialog::new()
+            .set_title("Promotion Cinema")
+            .set_description(format!("{e:#}"))
+            .show();
+    }
+}
+fn run() -> Result<()> {
+    let db = library::db()?;
+    for path in std::env::args().skip(1).filter(|s| Path::new(s).is_dir()) {
+        db.execute("INSERT OR IGNORE INTO folders VALUES(?)", [path])?;
+    }
+    let events = EventLoopBuilder::<Value>::with_user_event().build();
+    let window = WindowBuilder::new()
+        .with_title("Promotion Cinema  ·  Promotion Software")
+        .with_inner_size(LogicalSize::new(1220, 820))
+        .with_min_inner_size(LogicalSize::new(780, 600))
+        .build(&events)?;
+    let proxy = events.create_proxy();
+    let (tx, rx) = mpsc::channel::<Value>();
+    thread::spawn(move || {
+        let emit = |v: Value| {
+            let _ = proxy.send_event(v);
+        };
+        for req in rx {
+            let result = (|| -> Result<()> {
+                let path = req["path"].as_str().unwrap_or_default();
+                match req["action"].as_str() {
+                    Some("add") => {
+                        if let Some(dir) = rfd::FileDialog::new()
+                            .set_title("Добавить в медиатеку")
+                            .pick_folder()
+                        {
+                            db.execute(
+                                "INSERT OR IGNORE INTO folders VALUES(?)",
+                                [dir.display().to_string()],
+                            )?;
+                        }
+                    }
+                    Some("remove") => {
+                        db.execute("DELETE FROM folders WHERE path=?", [path])?;
+                    }
+                    Some("play") => {
+                        let file = Path::new(path);
+                        ensure!(
+                            library::folders(&db)?.iter().any(|r| file.starts_with(r))
+                                && db.query_row(
+                                    "SELECT EXISTS(SELECT 1 FROM media WHERE path=?)",
+                                    [path],
+                                    |r| r.get::<_, bool>(0)
+                                )?,
+                            "Файл вне медиатеки"
+                        );
+                        player::play(&db, library::load(&db, file)?, req["restart"] == true)?;
+                    }
+                    Some("scan") => {}
+                    _ => return Ok(()),
+                }
+                library::scan(&db, emit)
+            })();
+            if let Err(e) = result {
+                emit(json!({"error":format!("{e:#}")}));
+            }
+            emit(json!({"finished":true}));
+        }
+    });
+    let mut context = WebContext::new(Some(library::home().join("WebView")));
+    let view = WebViewBuilder::new_with_web_context(&mut context)
+        .with_html(include_str!("index.html"))
+        .with_ipc_handler(move |req| {
+            if let Ok(v) = serde_json::from_str(req.body()) {
+                let _ = tx.send(v);
+            }
+        })
+        .with_navigation_handler(|url| {
+            url.starts_with("about:blank") || url.starts_with("data:text/html")
+        })
+        .build(&window)?;
+    events.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(data) => {
+                let _ = view.evaluate_script(&format!("receive({data})"));
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
+            _ => {}
+        }
+    })
 }
