@@ -11,7 +11,7 @@ foreach ($tool in 'ffprobe.exe','ffmpeg.exe') {
 Push-Location $PSScriptRoot
 try {
     $env:Path = "$HOME\.cargo\bin;$env:Path"
-    cargo build --locked --release
+    cargo build --locked --release --target-dir target\install
     if ($LASTEXITCODE) { throw 'Cargo build failed' }
     if (!(Test-Path "$bin\mpv.com") -or !(Test-Path "$bin\mpv.exe")) {
         $archive = Join-Path $env:TEMP ("cinema-" + [guid]::NewGuid() + ".7z")
@@ -27,7 +27,7 @@ try {
             Remove-Item $archive -Force -ErrorAction SilentlyContinue
         }
     }
-    Copy-Item 'target\release\promotion-cinema.exe' $exe -Force
+    Copy-Item 'target\install\release\promotion-cinema.exe' $exe -Force
     $desktop = [Environment]::GetFolderPath('DesktopDirectory')
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Promotion Cinema.lnk'))
     $shortcut.TargetPath = $exe
