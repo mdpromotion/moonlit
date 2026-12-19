@@ -37,9 +37,7 @@ pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
     session(db, m, restart, &[])
 }
 
-fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result<()> {
-    let (pos, _, done) = history(db, &m.path)?;
-    let start = if restart || done { 0. } else { pos };
+fn prepare(db: &Connection, m: &Media) -> Result<(Choices, Choices, Selection, Selection)> {
     let default = |kind: &str| {
         m.tracks
             .iter()
@@ -47,7 +45,7 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
             .cloned()
     };
     let saved = pref(db, &m.scope)?;
-    let mut choices = saved.clone().unwrap_or_else(|| Choices {
+    let choices = saved.clone().unwrap_or_else(|| Choices {
         audio: m
             .tracks
             .iter()
@@ -56,25 +54,76 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
             .or_else(|| default("audio"))
             .or_else(|| m.tracks.iter().find(|t| t.kind == "audio").cloned()),
         subtitle: default("subtitle"),
+        ..Default::default()
     });
     let previous = if saved.is_none() {
         Some(choices.clone())
     } else {
         pref(db, &m.path)?
     };
-    let mut audio = select(
+    let audio = select(
         &choices.audio,
-        previous.as_ref().map(|p| &p.audio),
+        previous
+            .as_ref()
+            .filter(|p| p.audio == choices.audio || p.fallback_audio_for == choices.audio)
+            .map(|p| &p.audio),
         &m.tracks,
     );
-    let mut subs = select(
+    let subs = select(
         &choices.subtitle,
-        previous.as_ref().map(|p| &p.subtitle),
+        previous
+            .as_ref()
+            .filter(|p| p.subtitle == choices.subtitle || p.fallback_sub_for == choices.subtitle)
+            .map(|p| &p.subtitle),
         &m.tracks,
     );
+    Ok((choices.clone(), previous.unwrap_or(choices), audio, subs))
+}
+pub fn selection(db: &Connection, m: &Media) -> Result<[i64; 2]> {
+    let (_, _, a, s) = prepare(db, m)?;
+    Ok([a.index, s.index])
+}
+pub fn choose(db: &Connection, m: &Media, kind: &str, index: i64) -> Result<()> {
+    let (mut prefs, mut local, _, _) = prepare(db, m)?;
+    let track = if index == -1 {
+        None
+    } else {
+        Some(
+            m.tracks
+                .iter()
+                .find(|t| t.kind == kind && t.index as i64 == index)
+                .context("Track unavailable")?
+                .clone(),
+        )
+    };
+    match kind {
+        "audio" => {
+            prefs.audio = track.clone();
+            local.audio = track;
+            local.fallback_audio_for = None;
+        }
+        "subtitle" => {
+            prefs.subtitle = track.clone();
+            local.subtitle = track;
+            local.fallback_sub_for = None;
+        }
+        _ => anyhow::bail!("Unknown track type"),
+    }
+    let tx = db.unchecked_transaction()?;
+    if m.path != m.scope {
+        save(&tx, &m.path, &local)?
+    }
+    save(&tx, &m.scope, &prefs)?;
+    tx.commit()?;
+    Ok(())
+}
+fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result<()> {
+    let (pos, _, done) = history(db, &m.path)?;
+    let start = if restart || done { 0. } else { pos };
+    let saved = pref(db, &m.scope)?;
+    let (mut choices, mut local, mut audio, mut subs) = prepare(db, &m)?;
     let (aid, sid) = (audio.index, subs.index);
     let ru = i32::from(russian(db)?);
-    let mut local = previous.unwrap_or_else(|| choices.clone());
     let script = home().join("cinema.lua");
     std::fs::write(&script, include_str!("cinema.lua"))?;
     let mut child = tool("mpv.com")
@@ -129,6 +178,19 @@ fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result
                     (&mut local.subtitle, &mut choices.subtitle, &mut subs)
                 };
                 *file_choice = track.clone();
+                if key == "aid" {
+                    local.fallback_audio_for = if selection.local_only {
+                        shared.clone()
+                    } else {
+                        None
+                    };
+                } else {
+                    local.fallback_sub_for = if selection.local_only {
+                        shared.clone()
+                    } else {
+                        None
+                    };
+                }
                 if m.scope == m.path
                     || (!selection.local_only && (saved.is_none() || index != selection.index))
                 {

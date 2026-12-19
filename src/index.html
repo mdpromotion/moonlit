@@ -34,6 +34,11 @@ h3{font-size:18px;margin:14px 0 6px}
 .primary{background:var(--accent);color:#08241e;padding:13px 22px}
 .primary:hover{background:#beffef}
 .actions{margin-top:24px;flex-wrap:wrap}
+.tracks{margin-top:7px;align-items:stretch}
+.scope{margin-top:16px;font-size:13px;font-weight:600;color:#dddfea}
+.tracks label{display:grid;gap:4px;padding:8px 12px;background:#121924e6;border:1px solid #ffffff24;border-radius:11px;width:clamp(195px,19vw,286px);color:var(--accent);font-weight:600;font-size:12px}
+select{width:100%;font:15px "Segoe UI";color:white;background:#151d29;border:0;cursor:pointer}
+select:focus-visible{outline:2px solid var(--accent)}
 .shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(218px,1fr));gap:22px 18px}
 .episodes{display:flex;gap:16px;overflow:auto;scrollbar-color:#373e4d transparent;scrollbar-width:thin;padding:3px 2px 14px}
 .episodes button{flex:0 0 216px;width:216px}
@@ -91,7 +96,8 @@ function request(action,path='',restart=false){
 function receive(x){
  if(typeof x.ru==='boolean'){ru=x.ru;translate()}
  if(x.roots){roots=x.roots;items=[]}
- if(x.media){items.push({...x.media,h:x.history,prefs:x.prefs,id:items.length});if(!refresh)refresh=setTimeout(()=>{draw();refresh=null},220)}
+ if(x.media){items.push({...x.media,h:x.history,prefs:x.prefs,selection:x.selection,id:items.length});if(!refresh)refresh=setTimeout(()=>{draw();refresh=null},220)}
+ if(x.chosen){const m=items.find(m=>m.path===x.path);if(m){m.selection=x.chosen;m.prefs=x.prefs}}
  if(x.error)error=x.error
  if(x.finished){
    busy=false
@@ -102,6 +108,30 @@ function receive(x){
 function filter(n){mode=n;selected='';draw();scrollTo(0,0)}
 function choose(i){selected=items[i].path;draw();scrollTo({top:0,behavior:'smooth'})}
 function play(i,r=false){selected=items[i].path;request('play',selected,r)}
+function setTrack(kind,value){
+ const [id,index]=value.split(':').map(Number)
+ window.ipc.postMessage(JSON.stringify({action:'choose',path:items[id].path,kind,index}))
+}
+function picker(m,kind,j,group){
+ const current=m.selection[j],langs={ru:t('Russian','Русский'),en:'English',uk:t('Ukrainian','Українська'),und:t('Unknown','Без языка')}
+ const key=x=>[x.lang,x.title,x.role,x.codec,x.channels].join('|')
+ const list=new Map()
+ for(const file of [m,...group]){
+   const seen=new Map()
+   for(const x of file.tracks.filter(x=>x.kind===kind)){
+     const k=key(x),n=seen.get(k)||0;seen.set(k,n+1)
+     if(!list.has(k+n))list.set(k+n,{x,id:file.id,n})
+   }
+ }
+ const pref=m.prefs?.[kind]
+ const showSeriesPref=ep(m)&&pref&&key(pref)!==key(m.tracks.find(x=>x.index===current)||{})
+ const option=(id,i,title,chosen)=>`<option value="${id}:${i}" ${chosen?'selected':''}>${esc(title)}</option>`
+ return `<label>${j?t('Subtitles','Субтитры'):t('Audio','Озвучка')}
+ <select onchange="setTrack('${kind}',this.value)">
+ ${current===-2&&!showSeriesPref?`<option disabled selected>${t('Unavailable · choose another','Нет дорожки · выберите другую')}</option>`:''}
+ ${option(m.id,-1,t('Off','Выключено'),current===-1&&!showSeriesPref)}
+ ${[...list.values()].map(({x,id,n})=>option(id,x.index,[langs[x.lang]||x.lang,x.title||x.role,x.codec?.toUpperCase(),x.channels?x.channels+'ch':'',n?'#'+(n+1):'',id!==m.id?t('Other episodes','Другие серии'):''].filter(Boolean).join(' · '),showSeriesPref?key(pref)===key(x):id===m.id&&x.index===current)).join('')}</select></label>`
+}
 function image(m){return m.picture?`<img alt="" src="data:image/jpeg;base64,${m.picture}">`:''}
 function tile(m,label,meta,active=false){
  return `<button class="tile ${active?'active':''}" onclick="choose(${m.id})" title="${esc(label)}">
@@ -139,6 +169,8 @@ function draw(){
  main.innerHTML=`<section class="hero">${image(m)}<div class="copy">
  <small>${offset?t('Continue watching','Продолжить просмотр'):ep(m)?t('Series','Сериал'):t('Movie','Фильм')}</small><h1>${esc(n.title)}</h1>
  <div class="meta">${meta}</div>${ep(m)?`<h3>${ep(m)} &nbsp; ${esc(n.caption)}</h3>`:''}
+ <div class="scope">${ep(m)?t('For the entire series · All seasons','Для всего сериала · Все сезоны'):t('For this movie','Для этого фильма')}</div>
+ <div class="tracks row">${picker(m,'audio',0,card.group)}${picker(m,'subtitle',1,card.group)}</div>
  <div class="actions row"><button class="primary" onclick="play(${m.id})">▶ &nbsp;${offset?t('Resume at ','С ')+clock(offset):m.h[2]?t('Watch again','Смотреть снова'):t('Play','Смотреть')}</button>
  ${offset?`<button onclick="play(${m.id},true)">${t('Start over','С начала')}</button>`:''}
  <button onclick="info(${m.id})">${t('Details & tracks','О файле и дорожках')}</button></div></div></section>

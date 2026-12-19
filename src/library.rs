@@ -62,6 +62,10 @@ pub struct Media {
 pub struct Choices {
     pub audio: Option<Track>,
     pub subtitle: Option<Track>,
+    #[serde(default)]
+    pub fallback_audio_for: Option<Track>,
+    #[serde(default)]
+    pub fallback_sub_for: Option<Track>,
 }
 pub fn save(db: &Connection, scope: &str, pref: &Choices) -> Result<()> {
     db.execute(
@@ -277,7 +281,7 @@ pub fn scan(db: &Connection, mut emit: impl FnMut(Value)) -> Result<()> {
             }
             match load(db, path) {
                 Ok(m) => emit(
-                    json!({"media":m,"history":history(db,&m.path)?,"prefs":pref(db,&m.scope)?}),
+                    json!({"media":m,"history":history(db,&m.path)?,"prefs":pref(db,&m.scope)?,"selection":crate::player::selection(db,&m)?}),
                 ),
                 Err(e) => emit(json!({"error":e.to_string()})),
             }

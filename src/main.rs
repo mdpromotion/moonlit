@@ -73,7 +73,7 @@ fn run() -> Result<()> {
                     Some("remove") => {
                         db.execute("DELETE FROM folders WHERE path=?", [path])?;
                     }
-                    Some("play") => {
+                    Some("choose" | "play") => {
                         let file = Path::new(path);
                         ensure!(
                             library::folders(&db)?.iter().any(|r| file.starts_with(r))
@@ -85,6 +85,26 @@ fn run() -> Result<()> {
                             "File outside the library"
                         );
                         let media = library::load(&db, file)?;
+                        if req["action"] == "choose" {
+                            player::choose(
+                                &db,
+                                &media,
+                                req["kind"].as_str().unwrap_or_default(),
+                                req["index"].as_i64().unwrap_or(-2),
+                            )?;
+                            let mut rows = db.prepare(
+                                "SELECT data FROM media WHERE json_extract(data,'$.scope')=?",
+                            )?;
+                            let prefs = library::pref(&db, &media.scope)?;
+                            for row in rows.query_map([media.scope], |r| r.get::<_, String>(0))? {
+                                if let Ok(item) = serde_json::from_str::<library::Media>(&row?) {
+                                    emit(
+                                        json!({"chosen":player::selection(&db,&item)?,"path":item.path,"prefs":prefs}),
+                                    );
+                                }
+                            }
+                            return Ok(());
+                        }
                         emit(json!({"playing":true}));
                         let result = player::play(&db, media, req["restart"] == true);
                         emit(json!({"playing":false}));
