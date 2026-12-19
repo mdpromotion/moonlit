@@ -4,6 +4,7 @@ mod library;
 mod name;
 mod player;
 mod tracks;
+mod tray;
 
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -65,6 +66,7 @@ fn run() -> Result<()> {
         .with_min_inner_size(LogicalSize::new(780, 600))
         .build(&events)?;
     let proxy = events.create_proxy();
+    let tray = tray::create(&window, proxy.clone(), library::russian(&db)?)?;
     let hwnd = window.hwnd();
     let (tx, rx) = mpsc::channel::<Value>();
     thread::spawn(move || {
@@ -169,9 +171,28 @@ fn run() -> Result<()> {
     let mut playing = false;
     let mut closing = false;
     events.run(move |event, _, flow| {
+        let _keep_alive = &tray;
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(data) => {
+                if data["tray"] == "open" {
+                    window.set_visible(true);
+                    window.set_minimized(false);
+                    window.set_focus();
+                    if playing {
+                        video_window(hwnd, false);
+                    }
+                    return;
+                }
+                if data["tray"] == "exit" {
+                    if playing {
+                        closing = true;
+                        video_window(hwnd, true)
+                    } else {
+                        *flow = ControlFlow::Exit;
+                    }
+                    return;
+                }
                 if let Some(action) = data["video"].as_str() {
                     if action == "toggle" || action == "window" {
                         let enter = action == "toggle" && window.fullscreen().is_none();
