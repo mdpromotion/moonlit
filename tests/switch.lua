@@ -1,0 +1,8 @@
+mp.register_event('file-loaded', function()
+    mp.add_timeout(0.3, function()
+        mp.commandv('seek','120','absolute+exact')
+        mp.set_property('aid','2')
+        mp.set_property('sid','2')
+    end)
+    mp.add_timeout(1.5, function() mp.commandv('quit') end)
+end)

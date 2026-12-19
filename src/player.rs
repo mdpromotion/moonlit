@@ -34,6 +34,10 @@ fn select(wanted: &Option<Track>, previous: Option<&Option<Track>>, tracks: &[Tr
 }
 
 pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
+    session(db, m, restart, &[])
+}
+
+fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result<()> {
     let (pos, _, done) = history(db, &m.path)?;
     let start = if restart || done { 0. } else { pos };
     let default = |kind: &str| {
@@ -84,6 +88,7 @@ pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
         .arg(format!("--script={}", script.display()))
         .arg(format!("--script-opts=cinema-aid={aid},cinema-sid={sid}"))
         .arg(format!("--start={start:.3}"))
+        .args(options)
         .arg("--")
         .arg(&m.path)
         .stdout(Stdio::piped())
@@ -137,6 +142,44 @@ pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires mpv, ffmpeg and a multi-track file in CINEMA_TEST_VIDEO"]
+    fn live_switch_then_resume() -> Result<()> {
+        let path = std::env::var("CINEMA_TEST_VIDEO")?;
+        let db = init(Connection::open_in_memory()?)?;
+        let file = std::path::Path::new(&path);
+        let m = load(&db, file)?;
+        let scope = m.scope.clone();
+        let script = std::env::current_dir()?.join("tests/switch.lua");
+        session(
+            &db,
+            m,
+            false,
+            &[
+                "--vo=null",
+                "--ao=null",
+                &format!("--script={}", script.display()),
+            ],
+        )?;
+        let saved = pref(&db, &scope)?.unwrap();
+        assert_eq!(saved.audio.unwrap().index, 2);
+        assert_eq!(saved.subtitle.unwrap().index, 4);
+        let pos = history(&db, &path)?.0;
+        assert!((120.0..125.0).contains(&pos), "stopped at {pos}");
+        let script = std::env::current_dir()?.join("tests/resume.lua");
+        session(
+            &db,
+            load(&db, file)?,
+            false,
+            &[
+                "--vo=null",
+                "--ao=null",
+                &format!("--script={}", script.display()),
+            ],
+        )?;
+        assert!(history(&db, &path)?.0 > pos);
+        Ok(())
+    }
     #[test]
     fn missing_version_needs_a_choice_then_uses_file_override() {
         let track = |title: &str| {

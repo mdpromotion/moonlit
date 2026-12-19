@@ -24,7 +24,9 @@ pub fn tool(name: &str) -> Command {
 }
 pub fn db() -> Result<Connection> {
     fs::create_dir_all(home())?;
-    let db = Connection::open(home().join("cinema.sqlite3"))?;
+    init(Connection::open(home().join("cinema.sqlite3"))?)
+}
+pub fn init(db: Connection) -> Result<Connection> {
     db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS media(path TEXT PRIMARY KEY,stamp TEXT,data TEXT);
@@ -258,9 +260,7 @@ mod tests {
     use super::*;
     #[test]
     fn playback_state_round_trip() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE preferences(scope TEXT PRIMARY KEY,data TEXT);
-            CREATE TABLE progress(path TEXT PRIMARY KEY,seconds REAL,updated INTEGER,done INTEGER);").unwrap();
+        let db = init(Connection::open_in_memory().unwrap()).unwrap();
         save(&db, "show", &Choices::default()).unwrap();
         assert!(pref(&db, "show").unwrap().unwrap().subtitle.is_none());
         progress(&db, "a", 13.75, false).unwrap();
