@@ -70,7 +70,11 @@ fn run() -> Result<()> {
                                 )?,
                             "Файл вне медиатеки"
                         );
-                        player::play(&db, library::load(&db, file)?, req["restart"] == true)?;
+                        let media = library::load(&db, file)?;
+                        emit(json!({"playing":true}));
+                        let result = player::play(&db, media, req["restart"] == true);
+                        emit(json!({"playing":false}));
+                        result?;
                     }
                     Some("scan") => {}
                     _ => return Ok(()),
@@ -95,16 +99,32 @@ fn run() -> Result<()> {
             url.starts_with("about:blank") || url.starts_with("data:text/html")
         })
         .build(&window)?;
+    let mut playing = false;
+    let mut closing = false;
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(data) => {
+                if let Some(state) = data["playing"].as_bool() {
+                    playing = state;
+                    if closing && !playing {
+                        *flow = ControlFlow::Exit;
+                    }
+                    return;
+                }
                 let _ = view.evaluate_script(&format!("receive({data})"));
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *flow = ControlFlow::Exit,
+            } => {
+                if playing {
+                    closing = true;
+                    window.set_visible(false);
+                } else {
+                    *flow = ControlFlow::Exit
+                }
+            }
             _ => {}
         }
     })

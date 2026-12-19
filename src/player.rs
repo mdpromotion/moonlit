@@ -14,6 +14,25 @@ fn resolve(saved: &Option<Track>, tracks: &[Track], same_file: bool) -> i64 {
         .map_or(-2, |x| x.index as i64)
 }
 
+// A substitute belongs to this file. Keep looking for the original on later episodes.
+struct Selection {
+    index: i64,
+    local_only: bool,
+}
+fn select(wanted: &Option<Track>, previous: Option<&Option<Track>>, tracks: &[Track]) -> Selection {
+    let index = resolve(wanted, tracks, previous == Some(wanted));
+    if index == -2 {
+        return Selection {
+            index: previous.map_or(-2, |p| resolve(p, tracks, true)),
+            local_only: true,
+        };
+    }
+    Selection {
+        index,
+        local_only: false,
+    }
+}
+
 pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
     let (pos, _, done) = history(db, &m.path)?;
     let start = if restart || done { 0. } else { pos };
@@ -23,15 +42,28 @@ pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
             .find(|t| t.kind == kind && t.default)
             .cloned()
     };
-    let mut choices = pref(db, &m.scope)?.unwrap_or_else(|| Choices {
+    let saved = pref(db, &m.scope)?;
+    let mut choices = saved.clone().unwrap_or_else(|| Choices {
         audio: default("audio").or_else(|| m.tracks.iter().find(|t| t.kind == "audio").cloned()),
         subtitle: default("subtitle"),
     });
-    let same = m.scope == m.path
-        || pref(db, &m.path)?
-            .is_some_and(|p| p.audio == choices.audio && p.subtitle == choices.subtitle);
-    let aid = resolve(&choices.audio, &m.tracks, same);
-    let sid = resolve(&choices.subtitle, &m.tracks, same);
+    let previous = if saved.is_none() {
+        Some(choices.clone())
+    } else {
+        pref(db, &m.path)?
+    };
+    let mut audio = select(
+        &choices.audio,
+        previous.as_ref().map(|p| &p.audio),
+        &m.tracks,
+    );
+    let mut subs = select(
+        &choices.subtitle,
+        previous.as_ref().map(|p| &p.subtitle),
+        &m.tracks,
+    );
+    let (aid, sid) = (audio.index, subs.index);
+    let mut local = previous.unwrap_or_else(|| choices.clone());
     let script = home().join("cinema.lua");
     std::fs::write(&script, include_str!("cinema.lua"))?;
     let mut child = tool("mpv.com")
@@ -77,13 +109,20 @@ pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
             "aid" | "sid" => {
                 let index: i64 = value.parse()?;
                 let track = m.tracks.iter().find(|t| t.index as i64 == index).cloned();
-                if key == "aid" {
-                    choices.audio = track
+                let (file_choice, shared, selection) = if key == "aid" {
+                    (&mut local.audio, &mut choices.audio, &mut audio)
                 } else {
-                    choices.subtitle = track
+                    (&mut local.subtitle, &mut choices.subtitle, &mut subs)
+                };
+                *file_choice = track.clone();
+                if m.scope == m.path
+                    || (!selection.local_only && (saved.is_none() || index != selection.index))
+                {
+                    *shared = track;
+                    save(db, &m.scope, &choices)?;
                 }
-                save(db, &m.scope, &choices)?;
-                save(db, &m.path, &choices)?;
+                selection.index = index;
+                save(db, &m.path, &local)?;
             }
             _ => {}
         }
@@ -93,4 +132,26 @@ pub fn play(db: &Connection, m: Media, restart: bool) -> Result<()> {
         "mpv не смог воспроизвести файл"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn missing_version_needs_a_choice_then_uses_file_override() {
+        let track = |title: &str| {
+            Track::from_stream(
+                &serde_json::json!({"index":4,"codec_type":"subtitle","tags":{"language":"eng","title":title}}),
+            )
+        };
+        let preferred = track("SDH");
+        let plain = track("");
+        let available = [plain.clone().unwrap()];
+        assert_eq!(select(&preferred, None, &available).index, -2);
+        let choice = select(&preferred, Some(&plain), &available);
+        assert!(choice.local_only);
+        assert_eq!(choice.index, 4);
+        assert_eq!(select(&preferred, Some(&None), &available).index, -1);
+        assert!(!select(&preferred, None, &[preferred.clone().unwrap()]).local_only);
+    }
 }
