@@ -32,6 +32,7 @@ pub fn init(db: Connection) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
         CREATE TABLE IF NOT EXISTS media(path TEXT PRIMARY KEY,stamp TEXT,data TEXT);
         CREATE TABLE IF NOT EXISTS progress(path TEXT PRIMARY KEY,seconds REAL,updated INTEGER,done INTEGER);
+        CREATE TABLE IF NOT EXISTS resume_frames(path TEXT PRIMARY KEY,seconds REAL,picture TEXT);
         CREATE TABLE IF NOT EXISTS preferences(scope TEXT PRIMARY KEY,data TEXT);")?;
     Ok(db)
 }
@@ -170,7 +171,23 @@ fn probe(path: &Path) -> Result<Media> {
     } else {
         path.display().to_string()
     };
-    let picture = tool("ffmpeg.exe")
+    let picture = frame(path, duration * 0.22, v["index"].as_u64());
+    let info = json!({"width":v["width"],"height":v["height"],"codec":v["codec_name"],"fps":v["avg_frame_rate"],
+        "color":v["color_transfer"],"size":f["size"],"bitrate":f["bit_rate"],"chapters":data["chapters"].as_array().map(Vec::len),
+        "summary":tags["description"].as_str().or(tags["synopsis"].as_str()),"genre":tags["genre"],"director":tags["director"],"video_index":v["index"]});
+    Ok(Media {
+        path: path.display().to_string(),
+        name,
+        scope,
+        tracks: streams.iter().filter_map(Track::from_stream).collect(),
+        duration,
+        info,
+        picture,
+    })
+}
+fn frame(path: &Path, seconds: f64, index: Option<u64>) -> String {
+    let stream = index.map_or_else(|| "0:V:0".to_owned(), |i| format!("0:{i}"));
+    tool("ffmpeg.exe")
         .args([
             "-v",
             "error",
@@ -178,11 +195,13 @@ fn probe(path: &Path) -> Result<Media> {
             "-protocol_whitelist",
             "file,crypto",
             "-ss",
-            &format!("{:.2}", duration * 0.22),
+            &format!("{seconds:.2}"),
             "-i",
         ])
         .arg(path)
         .args([
+            "-map",
+            &stream,
             "-frames:v",
             "1",
             "-vf",
@@ -199,19 +218,26 @@ fn probe(path: &Path) -> Result<Media> {
         .ok()
         .filter(|o| o.status.success())
         .map(|o| STANDARD.encode(o.stdout))
-        .unwrap_or_default();
-    let info = json!({"width":v["width"],"height":v["height"],"codec":v["codec_name"],"fps":v["avg_frame_rate"],
-        "color":v["color_transfer"],"size":f["size"],"bitrate":f["bit_rate"],"chapters":data["chapters"].as_array().map(Vec::len),
-        "summary":tags["description"].as_str().or(tags["synopsis"].as_str()),"genre":tags["genre"],"director":tags["director"]});
-    Ok(Media {
-        path: path.display().to_string(),
-        name,
-        scope,
-        tracks: streams.iter().filter_map(Track::from_stream).collect(),
-        duration,
-        info,
-        picture,
-    })
+        .unwrap_or_default()
+}
+pub fn capture_resume(db: &Connection, m: &Media) -> Result<()> {
+    let (pos, _, done) = history(db, &m.path)?;
+    if done || pos < 0.5 {
+        db.execute("DELETE FROM resume_frames WHERE path=?", [&m.path])?;
+    } else if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM resume_frames WHERE path=? AND abs(seconds-?)<0.5)",
+        params![m.path, pos],
+        |r| r.get::<_, bool>(0),
+    )? {
+        let picture = frame(Path::new(&m.path), pos, m.info["video_index"].as_u64());
+        if !picture.is_empty() {
+            db.execute(
+                "INSERT OR REPLACE INTO resume_frames VALUES(?,?,?)",
+                params![m.path, pos, picture],
+            )?;
+        }
+    }
+    Ok(())
 }
 pub fn load(db: &Connection, path: &Path) -> Result<Media> {
     let meta = path.metadata()?;
@@ -234,6 +260,7 @@ pub fn load(db: &Connection, path: &Path) -> Result<Media> {
         return Ok(item);
     }
     let item = probe(path)?;
+    db.execute("DELETE FROM resume_frames WHERE path=?", [&key])?;
     db.execute(
         "INSERT OR REPLACE INTO media VALUES(?,?,?)",
         params![key, stamp, serde_json::to_string(&item)?],
@@ -280,14 +307,25 @@ pub fn scan(db: &Connection, mut emit: impl FnMut(Value)) -> Result<()> {
                 continue;
             }
             match load(db, path) {
-                Ok(m) => emit(
-                    json!({"media":m,"history":history(db,&m.path)?,"prefs":pref(db,&m.scope)?,"selection":crate::player::selection(db,&m)?}),
-                ),
+                Ok(m) => emit(item_event(db, &m)?),
                 Err(e) => emit(json!({"error":e.to_string()})),
             }
         }
     }
     Ok(())
+}
+pub fn item_event(db: &Connection, m: &Media) -> Result<Value> {
+    let history = history(db, &m.path)?;
+    let resume: Option<String> = db
+        .query_row(
+            "SELECT picture FROM resume_frames WHERE path=? AND abs(seconds-?)<1",
+            params![m.path, history.0],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(
+        json!({"media":m,"history":history,"resume":resume,"prefs":pref(db,&m.scope)?,"selection":crate::player::selection(db,m)?}),
+    )
 }
 
 #[cfg(test)]

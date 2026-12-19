@@ -35,7 +35,7 @@ fn select(wanted: &Option<Track>, previous: Option<&Option<Track>>, tracks: &[Tr
 
 pub fn play(
     db: &Connection,
-    m: Media,
+    m: &Media,
     restart: bool,
     hwnd: isize,
     send: impl Fn(&str),
@@ -54,7 +54,8 @@ pub fn play(
             &format!("--force-media-title={title}"),
         ],
         send,
-    )
+    )?;
+    capture_resume(db, m)
 }
 
 fn prepare(db: &Connection, m: &Media) -> Result<(Choices, Choices, Selection, Selection)> {
@@ -139,11 +140,11 @@ pub fn choose(db: &Connection, m: &Media, kind: &str, index: i64) -> Result<()> 
 }
 #[cfg(test)]
 fn session(db: &Connection, m: Media, restart: bool, options: &[&str]) -> Result<()> {
-    session_events(db, m, restart, options, |_| {})
+    session_events(db, &m, restart, options, |_| {})
 }
 fn session_events(
     db: &Connection,
-    m: Media,
+    m: &Media,
     restart: bool,
     options: &[&str],
     send: impl Fn(&str),
@@ -151,7 +152,7 @@ fn session_events(
     let (pos, _, done) = history(db, &m.path)?;
     let start = if restart || done { 0. } else { pos };
     let saved = pref(db, &m.scope)?;
-    let (mut choices, mut local, mut audio, mut subs) = prepare(db, &m)?;
+    let (mut choices, mut local, mut audio, mut subs) = prepare(db, m)?;
     let (aid, sid) = (audio.index, subs.index);
     let ru = i32::from(russian(db)?);
     let script = home().join("cinema.lua");

@@ -124,26 +124,28 @@ fn run() -> Result<()> {
                                 req["kind"].as_str().unwrap_or_default(),
                                 req["index"].as_i64().unwrap_or(-2),
                             )?;
-                            let mut rows = db.prepare(
-                                "SELECT data FROM media WHERE json_extract(data,'$.scope')=?",
-                            )?;
-                            let prefs = library::pref(&db, &media.scope)?;
-                            for row in rows.query_map([media.scope], |r| r.get::<_, String>(0))? {
-                                if let Ok(item) = serde_json::from_str::<library::Media>(&row?) {
-                                    emit(
-                                        json!({"chosen":player::selection(&db,&item)?,"path":item.path,"prefs":prefs}),
-                                    );
-                                }
-                            }
-                            return Ok(());
+                        } else {
+                            emit(json!({"playing":true}));
+                            let result =
+                                player::play(&db, &media, req["restart"] == true, hwnd, |action| {
+                                    emit(json!({"video":action}))
+                                });
+                            emit(json!({"playing":false}));
+                            result?;
                         }
-                        emit(json!({"playing":true}));
-                        let result =
-                            player::play(&db, media, req["restart"] == true, hwnd, |action| {
-                                emit(json!({"video":action}))
-                            });
-                        emit(json!({"playing":false}));
-                        result?;
+                        emit(library::item_event(&db, &media)?);
+                        let mut rows=db.prepare("SELECT data FROM media WHERE json_extract(data,'$.scope')=? AND path<>?")?;
+                        let prefs = library::pref(&db, &media.scope)?;
+                        for row in
+                            rows.query_map([&media.scope, &media.path], |r| r.get::<_, String>(0))?
+                        {
+                            if let Ok(item) = serde_json::from_str::<library::Media>(&row?) {
+                                emit(
+                                    json!({"chosen":player::selection(&db,&item)?,"path":item.path,"prefs":prefs}),
+                                );
+                            }
+                        }
+                        return Ok(());
                     }
                     Some("scan") => {}
                     _ => return Ok(()),
