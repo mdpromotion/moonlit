@@ -48,6 +48,7 @@ use wry::{WebContext, WebViewBuilder};
 #[cfg(windows)]
 #[derive(Default)]
 struct PlayerWindow {
+    suppress_shadow: bool,
     library_bounds: Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>,
     size: Option<PhysicalSize<u32>>,
 }
@@ -160,7 +161,7 @@ impl PlayerWindow {
             "pin" => {
                 let pinned = !window.is_always_on_top();
                 window.set_always_on_top(pinned);
-                shadow::set(window, pinned);
+                shadow::set(window, pinned && !self.suppress_shadow);
             }
             "reset-size" if self.library_bounds.is_some() => {
                 self.size = Some(Self::DEFAULT);
@@ -560,10 +561,16 @@ fn run() -> Result<()> {
                         }
                         if data["unload"] == true {
                             view.take();
+                            player_window.suppress_shadow = true;
+                            shadow::set(&window, false);
                         }
                         player_window.begin(&window);
                     } else if !closing {
                         player_window.finish(&window);
+                        if player_window.suppress_shadow {
+                            player_window.suppress_shadow = false;
+                            shadow::set(&window, window.is_always_on_top());
+                        }
                         let _ = player_window.save(&settings);
                         if view.is_none() {
                             match create_view(
