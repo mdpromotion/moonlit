@@ -132,3 +132,17 @@ Run `target/release/moonlit` (with `.exe` on Windows). For an unpackaged Windows
 On Windows, video playback and timeline previews run inside Moonlit using libmpv. If the DLL is absent, Moonlit falls back to external mpv.exe and mpv.com. FFmpeg and ffprobe still run separately for library scans and thumbnails.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, packaging and pull requests.
+
+### Windows renderer experiments
+
+Ctrl + I shows the decoder, video output, configured swapchain depth and D3D11VA zero-copy setting, demuxer buffer, GPU passes and drops. The setting does not prove that the driver avoided a copy.
+
+For a single launch from PowerShell, set any of the following environment variables before starting Moonlit. Close the tray instance first. Remove the variables or use a fresh shell to restore the defaults.
+
+| Variable | Accepted values |
+| --- | --- |
+| MOONLIT_VO | gpu or gpu-next |
+| MOONLIT_SWAPCHAIN_DEPTH | 1, 2 or 3 |
+| MOONLIT_ZERO_COPY | 1 requests D3D11 and direct decoder surfaces |
+
+Use the same file, window size and workload for each run. Check edges and subtitles for artifacts. Disable zero-copy if the driver shows corruption or playback fails.

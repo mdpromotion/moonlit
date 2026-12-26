@@ -114,10 +114,15 @@ local function update_stats()
     for _,pass in ipairs(passes) do ns=ns+(pass.avg or 0) end
     local get=mp.get_property
     local decoder=get('hwdec-current','no')
+    local cache=mp.get_property_native('demuxer-cache-state',{})
+    local copy=decoder=='d3d11va' and get('options/d3d11va-zero-copy','?') or '—'
     local lines={
         'Moonlit   /   '..opt.mode:upper()..'     Ctrl+I',
         get('width','?')..'×'..get('height','?')..'   '..get('video-format','?')..string.format('   %.2f fps',mp.get_property_number('container-fps',0)),
         tr('Decoder','Декодер')..'   '..(decoder=='no' and 'CPU' or decoder),
+        tr('Renderer','Рендерер')..'   '..get('current-vo','?')..'   /   swapchain '..get('options/swapchain-depth','?'),
+        tr('D3D11 zero-copy setting','Настройка D3D11 zero-copy')..'   '..copy,
+        tr('Buffer','Буфер')..'   '..string.format('%.1f MiB   /   %.1f s',(cache['total-bytes'] or 0)/1048576,cache['cache-duration'] or 0),
         tr('GPU passes','Проходы GPU')..'   '..(ns>0 and string.format('%.3f ms',ns/1e6) or '—'),
         tr('Dropped (VO / decoder)','Пропуски (вывод / декодер)')..'   '..get('frame-drop-count','0')..' / '..get('decoder-frame-drop-count','0')
     }

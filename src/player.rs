@@ -197,6 +197,27 @@ pub fn save_option(db: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+fn render_options(vo: &str, depth: &str, zero_copy: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    if matches!(vo, "gpu" | "gpu-next") {
+        args.push(format!("--vo={vo}"));
+    }
+    if matches!(depth, "1" | "2" | "3") {
+        args.push(format!("--swapchain-depth={depth}"));
+    }
+    if zero_copy == "1" {
+        args.extend(
+            [
+                "--gpu-api=d3d11",
+                "--gpu-context=d3d11",
+                "--d3d11va-zero-copy=yes",
+            ]
+            .map(String::from),
+        );
+    }
+    args
+}
+
 fn session_events(
     db: &Connection,
     m: &Media,
@@ -265,6 +286,14 @@ fn session_events(
         ))
         .arg(format!("--start={start:.3}"))
         .args(options);
+    if cfg!(windows) {
+        let setting = |key| std::env::var(key).unwrap_or_default();
+        command.args(render_options(
+            &setting("MOONLIT_VO"),
+            &setting("MOONLIT_SWAPCHAIN_DEPTH"),
+            &setting("MOONLIT_ZERO_COPY"),
+        ));
+    }
     let mut ready = false;
     let mut complete = false;
     let mut receive = |line: &str| -> Result<()> {
@@ -355,6 +384,26 @@ fn session_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn renderer_experiments_are_opt_in() {
+        assert!(render_options("", "", "").is_empty());
+        assert!(render_options("null", "0", "yes").is_empty());
+        assert_eq!(
+            render_options("gpu", "3", "0"),
+            ["--vo=gpu", "--swapchain-depth=3"]
+        );
+        assert_eq!(
+            render_options("gpu-next", "2", "1"),
+            [
+                "--vo=gpu-next",
+                "--swapchain-depth=2",
+                "--gpu-api=d3d11",
+                "--gpu-context=d3d11",
+                "--d3d11va-zero-copy=yes"
+            ]
+        );
+    }
+
     #[test]
     fn playback_options_round_trip() -> Result<()> {
         let db = init(Connection::open_in_memory()?)?;
