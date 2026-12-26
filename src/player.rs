@@ -45,17 +45,18 @@ pub fn play(
     } else {
         m.name.title.clone()
     };
+    let mode = if hwnd == 0 {
+        "--fullscreen".to_owned()
+    } else {
+        format!("--wid={hwnd}")
+    };
     session_events(
         db,
         m,
         restart,
-        &[
-            &format!("--wid={hwnd}"),
-            &format!("--force-media-title={title}"),
-        ],
+        &[&mode, &format!("--force-media-title={title}")],
         send,
-    )?;
-    capture_resume(db, m)
+    )
 }
 
 fn prepare(db: &Connection, m: &Media) -> Result<(Choices, Choices, Selection, Selection)> {
@@ -157,7 +158,12 @@ fn session_events(
     let ru = i32::from(russian(db)?);
     let script = home().join("cinema.lua");
     std::fs::write(&script, include_str!("cinema.lua"))?;
+    let preview = home().join("preview.lua");
+    std::fs::write(&preview, include_str!("preview.lua"))?;
     let mut child = tool("mpv.com")
+        .env("CINEMA_MPV", tool("mpv.exe").get_program())
+        .env("CINEMA_PREVIEW", preview)
+        .env("CINEMA_STANDALONE", if cfg!(windows) { "0" } else { "1" })
         .args([
             "--no-config",
             "--pause",
@@ -166,17 +172,24 @@ fn session_events(
             "--no-sub-auto",
             "--no-audio-file-auto",
             "--no-input-terminal",
+            "--input-doubleclick-time=250",
             "--no-msg-color",
             "--msg-level=all=no,cinema=info",
-            "--no-window-dragging",
-            "--no-osc",
-            "--cursor-autohide=1600",
+            "--cursor-autohide=900",
             "--osd-bar=no",
-            "--no-border",
-            "--no-title-bar",
             "--hwdec=auto-safe",
             "--title=Promotion Cinema — ${media-title}",
         ])
+        .args(if cfg!(windows) {
+            &[
+                "--no-window-dragging",
+                "--no-osc",
+                "--no-border",
+                "--no-title-bar",
+            ][..]
+        } else {
+            &["--osc", "--osd-bar"]
+        })
         .arg(format!("--script={}", script.display()))
         .arg(format!(
             "--script-opts=cinema-aid={aid},cinema-sid={sid},cinema-ru={ru}"
@@ -187,7 +200,7 @@ fn session_events(
         .arg(&m.path)
         .stdout(Stdio::piped())
         .spawn()
-        .context("Missing mpv.com")?;
+        .context("Missing mpv")?;
     let mut ready = false;
     let mut complete = false;
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
@@ -204,6 +217,7 @@ fn session_events(
                 send(key)
             }
             "toggle" | "window" | "focus" => send(key),
+            key if key.starts_with("chrome-") => send(key),
             "pos" if !complete => progress(db, &m.path, value.parse()?, false)?,
             "done" => {
                 complete = true;

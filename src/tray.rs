@@ -1,4 +1,3 @@
-use crate::icon;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -42,6 +41,6 @@ pub fn create(proxy: EventLoopProxy<Value>, ru: bool) -> Result<TrayIcon> {
         .with_tooltip("Promotion Cinema")
         .with_menu_on_left_click(false)
         .with_menu(Box::new(menu))
-        .with_icon(tray_icon::Icon::from_rgba(icon::rgba(64), 64, 64)?)
+        .with_icon(tray_icon::Icon::from_resource(1, Some((32, 32)))?)
         .build()?)
 }

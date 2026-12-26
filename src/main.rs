@@ -1,47 +1,275 @@
 #![windows_subsystem = "windows"]
 
-mod icon;
 mod library;
 mod name;
 mod player;
+#[cfg(windows)]
+mod shadow;
 mod tracks;
+#[cfg(windows)]
 mod tray;
 
 use anyhow::{Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{path::Path, sync::mpsc, thread};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    platform::windows::WindowExtWindows,
-    window::{Fullscreen, WindowBuilder},
+    window::WindowBuilder,
 };
+#[cfg(windows)]
+use tao::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    platform::windows::{EventLoopBuilderExtWindows, IconExtWindows, WindowExtWindows},
+    window::{Fullscreen, Icon, ResizeDirection, Window},
+};
+#[cfg(windows)]
 use windows_sys::{
     Win32::UI::{
-        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
-        WindowsAndMessaging::{FindWindowExW, PostMessageW, WM_CLOSE},
+        Input::KeyboardAndMouse::{
+            EnableWindow, GetActiveWindow, SetFocus, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SPACE, VK_UP,
+        },
+        Shell::{DefSubclassProc, SetWindowSubclass},
+        WindowsAndMessaging::{
+            FindWindowExW, GA_ROOT, GetAncestor, MSG, PostMessageW, WM_ACTIVATE, WM_APP, WM_CLOSE,
+            WM_KEYDOWN, WM_KEYUP,
+        },
     },
     core::w,
 };
 use wry::{WebContext, WebViewBuilder};
 
-fn video_window(parent: isize, close: bool) {
-    // mpv disables input on an embedded child by default. Give the child focus
-    // only after file-loaded, and never retain its handle between sessions.
+#[cfg(windows)]
+#[derive(Default)]
+struct PlayerWindow {
+    library_bounds: Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>,
+    size: Option<PhysicalSize<u32>>,
+}
+
+#[cfg(windows)]
+impl PlayerWindow {
+    const DEFAULT: PhysicalSize<u32> = PhysicalSize::new(1344, 756);
+
+    fn load(db: &rusqlite::Connection) -> Self {
+        let size = db
+            .query_row(
+                "SELECT value FROM settings WHERE key='player_size'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|v| serde_json::from_str::<[u32; 2]>(&v).ok())
+            .filter(|[w, h]| *w >= 780 && *h >= 440)
+            .map(|[w, h]| PhysicalSize::new(w, h));
+        Self {
+            size,
+            ..Self::default()
+        }
+    }
+
+    fn save(&self, db: &rusqlite::Connection) -> rusqlite::Result<usize> {
+        let size = self.size.unwrap_or(Self::DEFAULT);
+        db.execute(
+            "INSERT OR REPLACE INTO settings VALUES('player_size',?)",
+            [json!([size.width, size.height]).to_string()],
+        )
+    }
+
+    fn begin(&mut self, window: &Window) {
+        let monitor = window.current_monitor();
+        let maximized = window.is_maximized();
+        if maximized {
+            window.set_maximized(false);
+        }
+        self.library_bounds = Some((
+            window.outer_position().unwrap_or_default(),
+            window.inner_size(),
+            maximized,
+        ));
+        window.set_min_inner_size(Some(PhysicalSize::new(780, 440)));
+        window.set_fullscreen(Some(Fullscreen::Borderless(monitor)));
+    }
+
+    fn remember(&mut self, window: &Window) {
+        if window.fullscreen().is_none() && !window.is_maximized() && !window.is_minimized() {
+            let size = window.inner_size();
+            if size.width >= 780 && size.height >= 440 {
+                self.size = Some(size);
+            }
+        }
+    }
+
+    fn finish(&mut self, window: &Window) {
+        self.remember(window);
+        window.set_fullscreen(None);
+        if window.is_maximized() {
+            window.set_maximized(false);
+        }
+        if let Some((pos, size, maximized)) = self.library_bounds.take() {
+            window.set_outer_position(pos);
+            window.set_min_inner_size(Some(LogicalSize::new(780, 600)));
+            window.set_inner_size(size);
+            if maximized {
+                window.set_maximized(true);
+            }
+        }
+    }
+
+    fn set_fullscreen(&mut self, window: &Window, enter: bool) {
+        let monitor = window.current_monitor();
+        if enter {
+            self.remember(window);
+            // Tao clips maximized frameless windows to rcWork, even in fullscreen.
+            if window.is_maximized() {
+                window.set_maximized(false);
+            }
+            window.set_fullscreen(Some(Fullscreen::Borderless(monitor)));
+        } else {
+            window.set_fullscreen(None);
+            if window.is_maximized() {
+                window.set_maximized(false);
+            }
+            let mut size = self.size.unwrap_or(Self::DEFAULT);
+            if let Some(screen) = monitor {
+                let area = screen.size();
+                let origin = screen.position();
+                if size.width >= area.width {
+                    size.width = area.width * 95 / 100;
+                }
+                if size.height >= area.height {
+                    size.height = area.height * 95 / 100;
+                }
+                window.set_outer_position(PhysicalPosition::new(
+                    origin.x + ((area.width - size.width) / 2) as i32,
+                    origin.y + ((area.height - size.height) / 2) as i32,
+                ));
+            }
+            window.set_inner_size(size);
+        }
+    }
+
+    fn command(&mut self, window: &Window, command: &str) {
+        use ResizeDirection::*;
+        match command {
+            "pin" => {
+                let pinned = !window.is_always_on_top();
+                window.set_always_on_top(pinned);
+                shadow::set(window, pinned);
+            }
+            "reset-size" if self.library_bounds.is_some() => {
+                self.size = Some(Self::DEFAULT);
+                self.set_fullscreen(window, false);
+            }
+            "minimize" => window.set_minimized(true),
+            "close" => unsafe {
+                PostMessageW(window.hwnd() as _, WM_CLOSE, 0, 0);
+            },
+            "maximize" if window.fullscreen().is_some() => self.set_fullscreen(window, false),
+            "maximize" => {
+                if self.library_bounds.is_some() {
+                    self.remember(window);
+                }
+                window.set_maximized(!window.is_maximized());
+            }
+            _ if window.fullscreen().is_some() => (),
+            "move" => {
+                let _ = window.drag_window();
+            }
+            _ if window.is_maximized() => (),
+            edge => {
+                let direction = match edge {
+                    "n" => North,
+                    "s" => South,
+                    "w" => West,
+                    "e" => East,
+                    "nw" => NorthWest,
+                    "ne" => NorthEast,
+                    "sw" => SouthWest,
+                    "se" => SouthEast,
+                    _ => return,
+                };
+                let _ = window.drag_resize_window(direction);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn video_child(parent: isize) -> windows_sys::Win32::Foundation::HWND {
     unsafe {
-        let child = FindWindowExW(
+        FindWindowExW(
             parent as _,
             std::ptr::null_mut(),
             w!("mpv"),
             std::ptr::null(),
-        );
+        )
+    }
+}
+
+// WM_ACTIVATE also fires when Windows restores focus to a WebView child.
+// Defer until the host has finished its own focus restoration.
+#[cfg(windows)]
+unsafe extern "system" fn restore_video_focus(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wp: usize,
+    lp: isize,
+    _id: usize,
+    _data: usize,
+) -> isize {
+    const RESTORE: u32 = WM_APP + 0x421;
+    unsafe {
+        if msg == RESTORE {
+            if GetActiveWindow() == hwnd {
+                video_window(hwnd as isize, false);
+            }
+            return 0;
+        }
+        if msg == WM_ACTIVATE && wp as u16 != 0 {
+            PostMessageW(hwnd, RESTORE, 0, 0);
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
+    }
+}
+
+// Keys can arrive before the deferred focus change.
+#[cfg(windows)]
+fn forward_video_key(msg: &MSG) -> bool {
+    if msg.hwnd.is_null()
+        || !matches!(msg.message, WM_KEYDOWN | WM_KEYUP)
+        || !matches!(
+            msg.wParam as u16,
+            VK_SPACE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN
+        )
+    {
+        return false;
+    }
+    let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
+    if root.is_null() {
+        return false;
+    }
+    let child = video_child(root as isize);
+    !child.is_null()
+        && child != msg.hwnd
+        && unsafe { PostMessageW(child, msg.message, msg.wParam, msg.lParam) != 0 }
+}
+
+#[cfg(windows)]
+fn video_window(parent: isize, close: bool) {
+    // mpv disables input on an embedded child by default. Give the child focus
+    // only after file-loaded, and never retain its handle between sessions.
+    unsafe {
+        let child = video_child(parent);
         if !child.is_null() {
             if close {
                 PostMessageW(child, WM_CLOSE, 0, 0);
             } else {
                 EnableWindow(child, 1);
-                SetFocus(child);
+                if GetActiveWindow() == parent as _ {
+                    SetFocus(child);
+                }
             }
         }
     }
@@ -60,16 +288,30 @@ fn run() -> Result<()> {
     for path in std::env::args().skip(1).filter(|s| Path::new(s).is_dir()) {
         db.execute("INSERT OR IGNORE INTO folders VALUES(?)", [path])?;
     }
+    #[cfg(not(windows))]
     let events = EventLoopBuilder::<Value>::with_user_event().build();
-    let window = WindowBuilder::new()
+    #[cfg(windows)]
+    let events = EventLoopBuilder::<Value>::with_user_event()
+        .with_msg_hook(|msg| forward_video_key(unsafe { &*msg.cast::<MSG>() }))
+        .build();
+    let builder = WindowBuilder::new()
         .with_title("Promotion Cinema  ·  Promotion Software")
         .with_inner_size(LogicalSize::new(1220, 820))
-        .with_min_inner_size(LogicalSize::new(780, 600))
-        .with_window_icon(icon::window_icon())
-        .build(&events)?;
+        .with_min_inner_size(LogicalSize::new(780, 600));
+    #[cfg(windows)]
+    let builder = builder
+        .with_background_color((12, 15, 22, 255))
+        .with_decorations(false)
+        .with_window_icon(Some(Icon::from_resource(1, None)?));
+    let window = builder.build(&events)?;
     let proxy = events.create_proxy();
+    let controls = proxy.clone();
+    #[cfg(windows)]
     let tray = tray::create(proxy.clone(), library::russian(&db)?)?;
+    #[cfg(windows)]
     let hwnd = window.hwnd();
+    #[cfg(not(windows))]
+    let hwnd = 0;
     let (tx, rx) = mpsc::channel::<Value>();
     thread::spawn(move || {
         let emit = |v: Value| {
@@ -134,6 +376,8 @@ fn run() -> Result<()> {
                                 });
                             emit(json!({"playing":false}));
                             result?;
+                            // Restore the library before FFmpeg decodes the resume frame.
+                            library::capture_resume(&db, &media)?;
                         }
                         emit(library::item_event(&db, &media)?);
                         let mut rows=db.prepare("SELECT data FROM media WHERE json_extract(data,'$.scope')=? AND path<>?")?;
@@ -161,58 +405,101 @@ fn run() -> Result<()> {
         }
     });
     let mut context = WebContext::new(Some(library::home().join("WebView")));
-    let view = WebViewBuilder::new_with_web_context(&mut context)
-        .with_html(include_str!("index.html"))
+    let builder = WebViewBuilder::new_with_web_context(&mut context);
+    #[cfg(windows)]
+    let builder = builder.with_background_color((12, 15, 22, 255));
+    #[cfg(not(windows))]
+    let builder = builder.with_initialization_script("window.nativeFrame=true");
+    let builder = builder
+        .with_html(include_str!("index.html").replace(
+            "__APP_ICON__",
+            &STANDARD.encode(include_bytes!("../assets/icon.ico")),
+        ))
         .with_ipc_handler(move |req| {
-            if let Ok(v) = serde_json::from_str(req.body()) {
-                let _ = tx.send(v);
+            if let Ok(v) = serde_json::from_str::<Value>(req.body()) {
+                if let Some(command) = v["chrome"].as_str() {
+                    let _ = controls.send_event(json!({"chrome":command}));
+                } else {
+                    let _ = tx.send(v);
+                }
             }
         })
         .with_navigation_handler(|url| {
             url.starts_with("about:blank") || url.starts_with("data:text/html")
-        })
-        .build(&window)?;
+        });
+    #[cfg(target_os = "linux")]
+    let view = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().expect("GTK window container"))?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let view = builder.build(&window)?;
+    #[cfg(windows)]
+    ensure!(
+        unsafe { SetWindowSubclass(hwnd as _, Some(restore_video_focus), 1, 0) } != 0,
+        "Could not register player focus handler"
+    );
     let mut playing = false;
     let mut closing = false;
+    #[cfg(windows)]
+    let mut maximized = false;
+    #[cfg(windows)]
+    let settings = library::db()?;
+    #[cfg(windows)]
+    let mut player_window = PlayerWindow::load(&settings);
     events.run(move |event, _, flow| {
+        #[cfg(windows)]
         let _keep_alive = &tray;
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(data) => {
-                if data["tray"] == "open" {
-                    window.set_visible(true);
-                    window.set_minimized(false);
-                    window.set_focus();
-                    if playing {
-                        video_window(hwnd, false);
+                #[cfg(windows)]
+                {
+                    if let Some(command) = data["chrome"]
+                        .as_str()
+                        .or_else(|| data["video"].as_str()?.strip_prefix("chrome-"))
+                    {
+                        player_window.command(&window, command);
+                        return;
                     }
-                    return;
-                }
-                if data["tray"] == "exit" {
-                    if playing {
-                        closing = true;
-                        video_window(hwnd, true)
-                    } else {
-                        *flow = ControlFlow::Exit;
+                    if data["tray"] == "open" {
+                        window.set_visible(true);
+                        window.set_minimized(false);
+                        window.set_focus();
+                        if playing {
+                            video_window(hwnd, false);
+                        }
+                        return;
                     }
-                    return;
-                }
-                if let Some(action) = data["video"].as_str() {
-                    if action == "toggle" || action == "window" {
-                        let enter = action == "toggle" && window.fullscreen().is_none();
-                        window.set_fullscreen(enter.then_some(Fullscreen::Borderless(None)));
+                    if data["tray"] == "exit" {
+                        if playing {
+                            closing = true;
+                            video_window(hwnd, true)
+                        } else {
+                            *flow = ControlFlow::Exit;
+                        }
+                        return;
                     }
-                    video_window(hwnd, closing);
-                    return;
+                    if let Some(action) = data["video"].as_str() {
+                        if action == "toggle" || action == "window" {
+                            let enter = action == "toggle" && window.fullscreen().is_none();
+                            player_window.set_fullscreen(&window, enter);
+                        }
+                        video_window(hwnd, closing);
+                        return;
+                    }
                 }
                 if let Some(state) = data["playing"].as_bool() {
                     playing = state;
+                    #[cfg(windows)]
                     if playing {
                         let _ = view.focus_parent();
                         let _ = view.set_visible(false);
-                        window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                        player_window.begin(&window);
                     } else {
-                        window.set_fullscreen(None);
+                        player_window.finish(&window);
+                        let _ = player_window.save(&settings);
                         let _ = view.set_visible(true);
                         let _ = view.focus();
                     }
@@ -223,12 +510,21 @@ fn run() -> Result<()> {
                 }
                 let _ = view.evaluate_script(&format!("receive({data})"));
             }
+            #[cfg(windows)]
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } if maximized != window.is_maximized() => {
+                maximized = window.is_maximized();
+                let _ = view.evaluate_script(&format!("window.setMaximized?.({maximized})"));
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
                 if playing {
                     closing = true;
+                    #[cfg(windows)]
                     video_window(hwnd, true);
                 } else {
                     *flow = ControlFlow::Exit
@@ -237,4 +533,170 @@ fn run() -> Result<()> {
             _ => {}
         }
     })
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "activates two native windows and requires mpv"]
+fn video_recovers_keyboard_focus() {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{GetFocus, SetActiveWindow},
+        WindowsAndMessaging::{DispatchMessageW, PM_REMOVE, PeekMessageW},
+    };
+    fn pump(ms: u64) {
+        let until = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < until {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let events = EventLoopBuilder::<()>::new().with_any_thread(true).build();
+    let make_window = || {
+        WindowBuilder::new()
+            .with_inner_size(LogicalSize::new(220, 120))
+            .with_title("Cinema focus test")
+            .build(&events)
+            .unwrap()
+    };
+    let host = make_window();
+    let other = make_window();
+    let hwnd = host.hwnd();
+    unsafe {
+        assert_ne!(
+            SetWindowSubclass(hwnd as _, Some(restore_video_focus), 1, 0),
+            0
+        );
+    }
+    let mut mpv = library::tool("mpv.exe")
+        .args([
+            "--no-config",
+            "--force-window=immediate",
+            "--idle=yes",
+            "--no-terminal",
+            &format!("--wid={hwnd}"),
+        ])
+        .spawn()
+        .unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pump(900);
+        let video = video_child(hwnd);
+        assert!(!video.is_null());
+        for _ in 0..3 {
+            unsafe {
+                SetActiveWindow(other.hwnd() as _);
+            }
+            pump(120);
+            assert_ne!(unsafe { GetFocus() }, video);
+            unsafe {
+                SetActiveWindow(hwnd as _);
+            }
+            pump(150);
+            assert_eq!(unsafe { GetActiveWindow() }, hwnd as _);
+            assert_eq!(unsafe { GetFocus() }, video);
+        }
+    }));
+    let _ = mpv.kill();
+    let _ = mpv.wait();
+    if let Err(e) = result {
+        std::panic::resume_unwind(e)
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn pin_toggles_native_topmost_and_shadow() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, WS_EX_TOPMOST,
+    };
+    let events = EventLoopBuilder::new().with_any_thread(true).build();
+    let window = WindowBuilder::new()
+        .with_position(PhysicalPosition::new(-20000, -20000))
+        .with_focused(false)
+        .with_decorations(false)
+        .build(&events)
+        .unwrap();
+    let mut player = PlayerWindow::default();
+    for pinned in [true, false] {
+        player.command(&window, "pin");
+        window.set_outer_position(PhysicalPosition::new(-19000, -19000));
+        window.set_inner_size(PhysicalSize::new(860, 510));
+        if pinned {
+            let other = WindowBuilder::new()
+                .with_position(PhysicalPosition::new(-19000, -19000))
+                .with_focused(false)
+                .build(&events)
+                .unwrap();
+            let mut above = other.hwnd() as windows_sys::Win32::Foundation::HWND;
+            while !above.is_null() && above != window.hwnd() as _ {
+                above = unsafe { GetWindow(above, GW_HWNDPREV) };
+            }
+            assert!(
+                !above.is_null(),
+                "pinned window must be above the newer window"
+            );
+        }
+        let style = unsafe { GetWindowLongPtrW(window.hwnd() as _, GWL_EXSTYLE) };
+        assert_eq!(style as u32 & WS_EX_TOPMOST != 0, pinned);
+        assert_eq!(shadow::attached(&window), pinned);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opens a native window on each connected monitor"]
+fn fullscreen_covers_monitor_and_restores_window() {
+    use tao::{dpi::PhysicalPosition, platform::windows::EventLoopBuilderExtWindows};
+    let events = EventLoopBuilder::<()>::new().with_any_thread(true).build();
+    let mut player = PlayerWindow::default();
+    for monitor in events.available_monitors() {
+        let origin = monitor.position();
+        let window = WindowBuilder::new()
+            .with_decorations(false)
+            .with_position(PhysicalPosition::new(origin.x + 30, origin.y + 30))
+            .with_inner_size(LogicalSize::new(920, 660))
+            .build(&events)
+            .unwrap();
+        for maximized in [false, true, false] {
+            window.set_maximized(maximized);
+            let before = (window.inner_position().unwrap(), window.inner_size());
+            eprintln!("{origin:?} {:?} maximized={maximized}", monitor.size());
+            player.begin(&window);
+            assert_eq!(window.inner_position().unwrap(), origin);
+            assert_eq!(window.inner_size(), monitor.size());
+            player.command(&window, "maximize");
+            assert!(!window.is_maximized());
+            if monitor.size().width >= 1415 && monitor.size().height >= 796 {
+                assert_eq!(window.inner_size(), PlayerWindow::DEFAULT);
+                let custom = PhysicalSize::new(960, 540);
+                window.set_inner_size(custom);
+                player.set_fullscreen(&window, true);
+                player.set_fullscreen(&window, false);
+                assert_eq!(window.inner_size(), custom);
+                let db = library::init(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+                player.save(&db).unwrap();
+                assert_eq!(PlayerWindow::load(&db).size, Some(custom));
+                player.command(&window, "reset-size");
+                assert_eq!(window.inner_size(), PlayerWindow::DEFAULT);
+            }
+            player.finish(&window);
+            assert_eq!(window.is_maximized(), maximized);
+            assert_eq!(
+                (window.inner_position().unwrap(), window.inner_size()),
+                before
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn embedded_window_and_tray_icons_load() {
+    Icon::from_resource(1, None).unwrap();
+    tray_icon::Icon::from_resource(1, Some((32, 32))).unwrap();
 }

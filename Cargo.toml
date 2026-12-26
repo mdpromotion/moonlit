@@ -3,6 +3,9 @@ name = "promotion-cinema"
 version = "0.1.0"
 edition = "2024"
 build = "build.rs"
+description = "A desktop library and player for local movies and TV series"
+repository = "https://github.com/mdpromotion/promotion-cinema"
+readme = "README.md"
 
 [build-dependencies]
 embed-resource = "3"
@@ -18,5 +21,7 @@ serde_json = "1"
 tao = "0.34"
 walkdir = "2"
 wry = "0.53"
-windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_Graphics_Gdi"]}
 tray-icon = {version="0.28",default-features=false}

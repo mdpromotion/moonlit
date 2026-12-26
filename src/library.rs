@@ -6,20 +6,37 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
     time::UNIX_EPOCH,
 };
 
 pub fn home() -> PathBuf {
-    PathBuf::from(env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
-        .join("Promotion Software/Promotion Cinema")
+    #[cfg(windows)]
+    let root = PathBuf::from(env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"));
+    #[cfg(target_os = "macos")]
+    let root =
+        PathBuf::from(env::var_os("HOME").expect("HOME")).join("Library/Application Support");
+    #[cfg(target_os = "linux")]
+    let root = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").expect("HOME")).join(".local/share"));
+    root.join("Promotion Software/Promotion Cinema")
 }
 pub fn tool(name: &str) -> Command {
+    #[cfg(not(windows))]
+    let name = name.trim_end_matches(".exe").trim_end_matches(".com");
     let local = home().join("bin").join(name);
-    let mut cmd = Command::new(if local.is_file() { local } else { name.into() });
-    cmd.creation_flags(0x08000000);
+    let cmd = Command::new(if local.is_file() { local } else { name.into() });
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
+        cmd.creation_flags(0x08000000);
+        cmd
+    }
+    #[cfg(not(windows))]
     cmd
 }
 pub fn db() -> Result<Connection> {
@@ -117,7 +134,7 @@ fn probe(path: &Path) -> Result<Media> {
         ])
         .arg(path)
         .output()
-        .context("Missing ffprobe.exe (FFmpeg)")?;
+        .context("Missing ffprobe (FFmpeg)")?;
     ensure!(out.status.success(), "Could not read {}", path.display());
     let data: Value = serde_json::from_slice(&out.stdout)?;
     let streams = data["streams"].as_array().context("No streams found")?;
