@@ -1,8 +1,6 @@
 name: Build
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -25,7 +23,7 @@ jobs:
           - { name: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
     env:
       TARGET: ${{ matrix.target }}
-      PACKAGE: promotion-cinema-${{ matrix.name }}
+      PACKAGE: moonlit-${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
       - name: Install GTK and WebKit
@@ -38,28 +36,31 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup target add ${{ matrix.target }}
-      - name: Check formatting and library UI
-        if: matrix.name == 'windows-x64'
-        run: |
-          cargo fmt --check
-          if ($LASTEXITCODE) { exit 1 }
-          node tests/library.cjs
-      - name: Test on native runners
-        if: matrix.name != 'windows-arm64' && matrix.name != 'windows-x86' && matrix.name != 'macos-x64'
-        run: cargo test --locked --target ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup --yes --no-progress
       - name: Package Windows
         if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./scripts/package-windows.ps1 -Target $env:TARGET
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          path: target/dist/${{ env.PACKAGE }}-setup.exe
+          archive: false
+          if-no-files-found: error
       - name: Package Linux and macOS
         if: runner.os != 'Windows'
         run: |
           mkdir -p target/dist
-          tar -czf "target/dist/$PACKAGE.tar.gz" README.md -C "target/$TARGET/release" promotion-cinema
+          tar -czf "target/dist/$PACKAGE.tar.gz" README.md -C "target/$TARGET/release" moonlit
           cd target/dist
           shasum -a 256 "$PACKAGE.tar.gz" > "$PACKAGE.tar.gz.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
+        if: runner.os != 'Windows'
         with:
           name: ${{ env.PACKAGE }}
           path: target/dist/*

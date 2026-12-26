@@ -11,11 +11,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "Promotion Software"
-            VALUE "FileDescription", "Promotion Cinema"
+            VALUE "FileDescription", "Moonlit"
             VALUE "FileVersion", "0.1.0"
-            VALUE "InternalName", "promotion-cinema"
-            VALUE "OriginalFilename", "promotion-cinema.exe"
-            VALUE "ProductName", "Promotion Cinema"
+            VALUE "InternalName", "moonlit"
+            VALUE "OriginalFilename", "moonlit.exe"
+            VALUE "ProductName", "Moonlit"
             VALUE "ProductVersion", "0.1.0"
         END
     END

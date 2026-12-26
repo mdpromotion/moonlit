@@ -9,15 +9,7 @@ use tray_icon::{
 
 pub fn create(proxy: EventLoopProxy<Value>, ru: bool) -> Result<TrayIcon> {
     let menu = Menu::new();
-    let open = MenuItem::new(
-        if ru {
-            "Открыть"
-        } else {
-            "Open Promotion Cinema"
-        },
-        true,
-        None,
-    );
+    let open = MenuItem::new(if ru { "Открыть" } else { "Open Moonlit" }, true, None);
     let exit = MenuItem::new(if ru { "Выйти" } else { "Exit" }, true, None);
     menu.append_items(&[&open, &exit])?;
     let quit = exit.id().clone();
@@ -38,7 +30,7 @@ pub fn create(proxy: EventLoopProxy<Value>, ru: bool) -> Result<TrayIcon> {
         }
     }));
     Ok(TrayIconBuilder::new()
-        .with_tooltip("Promotion Cinema")
+        .with_tooltip("Moonlit")
         .with_menu_on_left_click(false)
         .with_menu(Box::new(menu))
         .with_icon(tray_icon::Icon::from_resource(1, Some((32, 32)))?)

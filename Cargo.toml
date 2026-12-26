@@ -1,10 +1,10 @@
 [package]
-name = "promotion-cinema"
+name = "moonlit"
 version = "0.1.0"
 edition = "2024"
 build = "build.rs"
 description = "A desktop library and player for local movies and TV series"
-repository = "https://github.com/mdpromotion/promotion-cinema"
+repository = "https://github.com/mdpromotion/moonlit"
 readme = "README.md"
 
 [build-dependencies]

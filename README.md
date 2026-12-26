@@ -1,6 +1,6 @@
 <div align="center">
 
-# Promotion Cinema
+# Moonlit
 
 **A local movie and TV library that remembers where you stopped.**
 
@@ -10,7 +10,7 @@
 
 ![The library showing a series in progress, watched episodes and hidden previews](docs/screenshots/library.png)
 
-Add your video folders and pick a title. Promotion Cinema groups episodes, saves the current frame and playback position, and carries your audio and subtitle choices across a series. Unwatched episodes after the season premiere have blurred previews.
+Add your video folders and pick a title. Moonlit groups episodes, saves the current frame and playback position, and carries your audio and subtitle choices across a series. Unwatched episodes after the season premiere have blurred previews.
 
 The library runs locally using **Rust**, **SQLite**, **FFmpeg** and **mpv**. Playback needs no account or media server.
 
@@ -22,27 +22,21 @@ The library runs locally using **Rust**, **SQLite**, **FFmpeg** and **mpv**. Pla
 
 ## Install
 
-Choose a successful run under [GitHub Actions → Build](https://github.com/mdpromotion/promotion-cinema/actions/workflows/build.yml) and download the artifact for your machine. Sign in to GitHub to download artifacts. Extract the outer ZIP to find the application archive and its SHA-256 file. If no builds are available, [build from source](#build-from-source).
+Choose a successful run under [GitHub Actions → Build](https://github.com/mdpromotion/moonlit/actions/workflows/build.yml) and download the artifact for your machine. Sign in to GitHub to download artifacts. On Linux and macOS, extract the ZIP to find the application archive and its SHA-256 file. If no builds are available, [build from source](#build-from-source).
 
-| System | Artifact suffix | Playback |
+| System | Platform | Playback |
 | --- | --- | --- |
 | Windows 10 / 11 | `windows-x64`, `windows-arm64`, `windows-x86` | Embedded mpv with custom controls |
 | Linux (Ubuntu 24.04) | `linux-x64`, `linux-arm64` | Experimental, separate mpv window |
 | macOS | `macos-arm64` (Apple silicon), `macos-x64` (Intel) | Experimental, separate mpv window |
 
-The archives contain the app. Install the media tools separately as described below.
-
 ### Windows
 
-1. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing. Install [FFmpeg](https://ffmpeg.org/download.html) with both `ffmpeg.exe` and `ffprobe.exe` on your PATH. On x64, run `winget install Gyan.FFmpeg` and reopen PowerShell.
-2. On ARM64 or 32-bit Windows, install a compatible [mpv build](https://mpv.io/installation/) with both `mpv.com` and `mpv.exe` on PATH. On x64 Windows the installer downloads a checksum-verified mpv build if needed.
-3. Extract the inner Windows ZIP. Open PowerShell in the folder containing `promotion-cinema.exe` and run the following command.
+1. Download and run `moonlit-windows-x64-setup.exe`. Choose `arm64` for Windows on Arm or `x86` for 32-bit Windows.
+2. Keep the recommended options checked and click **Install**. If WebView2 is missing, the wizard offers to install it using Microsoft's online installer. The included FFmpeg, ffprobe and mpv run from Moonlit's own `bin` folder. Uncheck a media component only if you already have both of its executables on PATH.
+3. Click **Finish** to launch Moonlit. You can reopen it from Start or the optional desktop shortcut.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-Open **Promotion Cinema** from the desktop shortcut. To update, close the app and run the installer from a freshly extracted archive. The installer keeps your library database.
+To update, close Moonlit and run the new installer. Updates and uninstall leave your library intact.
 
 ### Linux
 
@@ -50,8 +44,8 @@ On Ubuntu 24.04, run these commands from the extracted artifact directory. Subst
 
 ```sh
 sudo apt install ffmpeg mpv libgtk-3-0t64 libwebkit2gtk-4.1-0
-tar -xzf promotion-cinema-linux-x64.tar.gz
-./promotion-cinema
+tar -xzf moonlit-linux-x64.tar.gz
+./moonlit
 ```
 
 ### macOS
@@ -60,8 +54,8 @@ With [Homebrew](https://brew.sh/) installed, run the following in Terminal. Subs
 
 ```sh
 brew install ffmpeg mpv
-tar -xzf promotion-cinema-macos-arm64.tar.gz
-./promotion-cinema
+tar -xzf moonlit-macos-arm64.tar.gz
+./moonlit
 ```
 
 ## First run
@@ -74,7 +68,7 @@ tar -xzf promotion-cinema-macos-arm64.tar.gz
 You can also pass one or more folder paths at launch. For example, on Windows use
 
 ```powershell
-& "$env:LOCALAPPDATA\Promotion Software\Promotion Cinema\promotion-cinema.exe" "D:\Movies" "D:\Series"
+& "$env:LOCALAPPDATA\Programs\Moonlit\moonlit.exe" "D:\Movies" "D:\Series"
 ```
 
 English is the default interface language. The **RU / EN** button switches between English and Russian.
@@ -100,22 +94,22 @@ The following folders contain `cinema.sqlite3`, including local file paths, pref
 
 | System | Folder |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\Promotion Software\Promotion Cinema` |
-| Linux | `$XDG_DATA_HOME/Promotion Software/Promotion Cinema` (defaults to `~/.local/share/Promotion Software/Promotion Cinema`) |
-| macOS | `~/Library/Application Support/Promotion Software/Promotion Cinema` |
+| Windows | `%LOCALAPPDATA%\Promotion Software\Moonlit` |
+| Linux | `$XDG_DATA_HOME/Promotion Software/Moonlit` (defaults to `~/.local/share/Promotion Software/Moonlit`) |
+| macOS | `~/Library/Application Support/Promotion Software/Moonlit` |
 
-If a scan fails, check `ffprobe -version` and `ffmpeg -version` in a new terminal. If playback fails, check `mpv --version` and confirm the file plays in mpv directly. On Windows, the installer may have placed mpv in the data folder's `bin` directory.
+If you previously used Promotion Cinema, Moonlit continues using its data folder when it finds the old database and no new one. On Windows, rerun setup with the media tools checked if scans or playback fail.
 
 ## Build from source
 
 Install [Rust stable](https://rustup.rs/), Git and the runtime dependencies above. Windows needs Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK. On macOS install Xcode Command Line Tools with `xcode-select --install`. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev`.
 
 ```sh
-git clone https://github.com/mdpromotion/promotion-cinema.git
-cd promotion-cinema
+git clone https://github.com/mdpromotion/moonlit.git
+cd moonlit
 cargo build --release --locked
 ```
 
-Run `target/release/promotion-cinema` (with `.exe` on Windows). On Windows you can instead run `install.ps1` from the repository root to build, install and create a desktop shortcut.
+Run `target/release/moonlit` (with `.exe` on Windows). For an unpackaged Windows build, install WebView2 and put ffmpeg.exe, ffprobe.exe, mpv.exe and mpv.com on PATH.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, packaging and pull requests.

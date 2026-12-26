@@ -350,7 +350,7 @@ local function draw()
     icon(right-38,12,glyphs.close,tr('Close','Закрыть'),function() control('close') end)
     box(x,12,38,38,19,base,fade.button)
     icon(x,12,glyphs.back,tr('Library','Медиатека'),function() mp.commandv('quit') end)
-    local title=mp.get_property('media-title','Promotion Cinema')
+    local title=mp.get_property('media-title','Moonlit')
     local function chars(str)
         local _,n=str:gsub('[^\128-\191]','')
         return n

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
-<title>Promotion Cinema</title>
+<title>Moonlit</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--accent:#71d7ff;--dim:#a6aebf;--pad:clamp(28px,4vw,86px)}
@@ -73,7 +73,7 @@ dialog p{margin:5px 0}
 @media(max-width:1020px){.brand div{display:none}.copy{max-width:90%}}
 </style>
 <header onmousedown="startMove(event)" ondblclick="if(!window.nativeFrame&&draggableArea(event)) windowAction('maximize')">
-<div class="brand"><img width="34" height="34" draggable="false" alt="" src="data:image/x-icon;base64,__APP_ICON__"><div>Promotion <span>Cinema</span></div></div>
+<div class="brand"><img width="34" height="34" draggable="false" alt="" src="data:image/x-icon;base64,__APP_ICON__"><div>Moon<span>lit</span></div></div>
 <nav><button onclick="filter(0)">Library</button><button onclick="filter(1)">Movies</button><button onclick="filter(2)">Series</button></nav>
 <input id="query" type="search" placeholder="Search titles" oninput="draw()">
 <button id="folders" onclick="showFolders()"></button>
@@ -261,7 +261,7 @@ function draw(){
  }
  cards.sort((a,b)=>b.last-a.last||a.m.name.title.localeCompare(b.m.name.title))
  if(!cards.length){
-   main.innerHTML=`<section class="hero"><div><small>Promotion Cinema</small><h1>${items.length?t('No results','Ничего не найдено'):busy?t('Scanning…','Ищем видео…'):t('Your library','Ваша медиатека')}</h1>
+   main.innerHTML=`<section class="hero"><div><small>Moonlit</small><h1>${items.length?t('No results','Ничего не найдено'):busy?t('Scanning…','Ищем видео…'):t('Your library','Ваша медиатека')}</h1>
    <p>${items.length?t('Try a different title or section.','Измените запрос или выберите другой раздел.'):t('Add a folder of movies and series. Your watch history stays on this computer.','Добавьте папку с фильмами и сериалами. История просмотра останется на компьютере.')}</p>
    <button class="primary" onclick="request('add')">＋ ${t('Add folder','Добавить папку')}</button></div></section>`;return
  }

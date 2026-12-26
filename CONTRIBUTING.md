@@ -1,4 +1,4 @@
-# Contributing to Promotion Cinema
+# Contributing to Moonlit
 
 Start with the [build instructions](README.md#build-from-source). Use stable Rust and Node.js 22 or newer for the UI tests. No npm install is required.
 
@@ -40,9 +40,9 @@ For UI changes, try an empty library, a movie and a partially watched series. Ch
 
 ## Package a build
 
-The [build workflow](.github/workflows/build.yml) lists the supported target triples. It runs on pushes, pull requests and manual dispatch. Linux and macOS archives preserve executable permissions. Each archive has a SHA-256 sidecar.
+The [build workflow](.github/workflows/build.yml) lists the supported target triples. Start it manually with **Run workflow**. The [test workflow](.github/workflows/tests.yml) runs after a pull request merges into main. Linux and macOS archives preserve executable permissions and include a SHA-256 sidecar. Windows artifacts are standalone Inno Setup installers.
 
-For example, to package Windows ARM64, install the Visual Studio ARM64 C++ build tools and Windows SDK, then run
+For example, to package Windows ARM64, install Inno Setup 6.4+ or 7, 7-Zip, the Visual Studio ARM64 C++ build tools and Windows SDK, then run
 
 ```powershell
 $target = 'aarch64-pc-windows-msvc'
@@ -51,7 +51,7 @@ cargo build --release --locked --target $target
 .\scripts\package-windows.ps1 -Target $target
 ```
 
-Find the archive in `target/dist`. The packaging script checks the executable architecture before writing the ZIP. Keep generated binaries and local databases out of Git.
+Find the installer in `target/dist`. Packaging checks the application architecture, verifies the Microsoft WebView2 bootstrapper signature and checks SHA-256 hashes for mpv and FFmpeg. The x64 and ARM64 FFmpeg builds use the latest GitHub release digest. Keep generated binaries and local databases out of Git.
 
 ## Report a bug or open a pull request
 

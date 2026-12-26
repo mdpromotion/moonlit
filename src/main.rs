@@ -278,7 +278,7 @@ fn video_window(parent: isize, close: bool) {
 fn main() {
     if let Err(e) = run() {
         rfd::MessageDialog::new()
-            .set_title("Promotion Cinema")
+            .set_title("Moonlit")
             .set_description(format!("{e:#}"))
             .show();
     }
@@ -295,7 +295,7 @@ fn run() -> Result<()> {
         .with_msg_hook(|msg| forward_video_key(unsafe { &*msg.cast::<MSG>() }))
         .build();
     let builder = WindowBuilder::new()
-        .with_title("Promotion Cinema  ·  Promotion Software")
+        .with_title("Moonlit  ·  Promotion Software")
         .with_inner_size(LogicalSize::new(1220, 820))
         .with_min_inner_size(LogicalSize::new(780, 600));
     #[cfg(windows)]

@@ -22,12 +22,24 @@ pub fn home() -> PathBuf {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").expect("HOME")).join(".local/share"));
-    root.join("Promotion Software/Promotion Cinema")
+    let vendor = root.join("Promotion Software");
+    let legacy = vendor.join("Promotion Cinema");
+    let current = vendor.join("Moonlit");
+    if !current.join("cinema.sqlite3").exists() && legacy.join("cinema.sqlite3").is_file() {
+        return legacy;
+    }
+    current
 }
 pub fn tool(name: &str) -> Command {
     #[cfg(not(windows))]
     let name = name.trim_end_matches(".exe").trim_end_matches(".com");
     let local = home().join("bin").join(name);
+    #[cfg(windows)]
+    let local = env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name("bin").join(name))
+        .filter(|path| path.is_file())
+        .unwrap_or(local);
     let cmd = Command::new(if local.is_file() { local } else { name.into() });
     #[cfg(windows)]
     {

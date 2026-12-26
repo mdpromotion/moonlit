@@ -178,7 +178,7 @@ fn session_events(
             "--cursor-autohide=900",
             "--osd-bar=no",
             "--hwdec=auto-safe",
-            "--title=Promotion Cinema — ${media-title}",
+            "--title=Moonlit — ${media-title}",
         ])
         .args(if cfg!(windows) {
             &[
