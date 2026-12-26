@@ -2,17 +2,23 @@
 
 # Moonlit
 
-**A local movie and TV library that remembers where you stopped.**
+**A desktop media library and player for your own movies and TV shows.**
 
-[Install](#install) · [First run](#first-run) · [Controls](#controls) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md)
+[![Latest release](https://img.shields.io/github/v/release/mdpromotion/moonlit?label=Release&color=745ac9)](https://github.com/mdpromotion/moonlit/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/mdpromotion/moonlit/total?label=Downloads&color=397b99)](https://github.com/mdpromotion/moonlit/releases)
+
+**[Download for Windows x64](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-windows-x64-setup.exe)** · [All platforms](#install) · [First run](#first-run) · [Controls](#controls) · [Contribute](CONTRIBUTING.md)
 
 </div>
 
 ![The library showing a series in progress, watched episodes and hidden previews](docs/screenshots/library.png)
 
-Add your video folders and pick a title. Moonlit groups episodes, saves the current frame and playback position, and carries your audio and subtitle choices across a series. Unwatched episodes after the season premiere have blurred previews.
+Point Moonlit at your video folders. It groups episodes by series and season, so you can search for a title or jump straight to an episode like **S02E04**. Everything runs on your computer without an account or media server.
 
-The library runs locally using **Rust**, **SQLite**, **FFmpeg** and **mpv**. Playback needs no account or media server.
+- **Pick up where you left off.** See the frame where you stopped and resume from that point.
+- **Avoid spoilers.** After the season premiere, previews stay blurred for unwatched episodes.
+- **Choose tracks once.** Moonlit remembers audio and subtitle preferences across a series.
+- **Find a scene.** On Windows, hover over the timeline to preview a frame before seeking.
 
 | Movies | Audio and subtitles |
 | --- | --- |
@@ -22,13 +28,15 @@ The library runs locally using **Rust**, **SQLite**, **FFmpeg** and **mpv**. Pla
 
 ## Install
 
-Choose a successful run under [GitHub Actions → Build](https://github.com/mdpromotion/moonlit/actions/workflows/build.yml) and download the artifact for your machine. Sign in to GitHub to download artifacts. On Linux and macOS, extract the ZIP to find the application archive and its SHA-256 file. If no builds are available, [build from source](#build-from-source).
+Choose a file from the [latest release](https://github.com/mdpromotion/moonlit/releases/latest). Most Windows PCs use the **x64** installer.
 
-| System | Platform | Playback |
+| System | Download | Playback |
 | --- | --- | --- |
-| Windows 10 / 11 | `windows-x64`, `windows-arm64`, `windows-x86` | Embedded mpv with custom controls |
-| Linux (Ubuntu 24.04) | `linux-x64`, `linux-arm64` | Experimental, separate mpv window |
-| macOS | `macos-arm64` (Apple silicon), `macos-x64` (Intel) | Experimental, separate mpv window |
+| [Windows 10 / 11](#windows) | [x64](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-windows-x64-setup.exe) · [arm64](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-windows-arm64-setup.exe) · [x86](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-windows-x86-setup.exe) | Embedded mpv with custom controls |
+| [Linux (Ubuntu 24.04)](#linux) | [x64](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-linux-x64.tar.gz) · [arm64](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-linux-arm64.tar.gz) | Experimental, separate mpv window |
+| [macOS](#macos) | [Apple silicon](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-macos-arm64.tar.gz) · [Intel](https://github.com/mdpromotion/moonlit/releases/latest/download/moonlit-macos-x64.tar.gz) | Experimental, separate mpv window |
+
+Linux and macOS archives have matching SHA-256 files on the release page. For development builds, see [GitHub Actions](https://github.com/mdpromotion/moonlit/actions/workflows/build.yml) or [build from source](#build-from-source).
 
 ### Windows
 
@@ -40,7 +48,7 @@ To update, close Moonlit and run the new installer. Updates and uninstall leave 
 
 ### Linux
 
-On Ubuntu 24.04, run these commands from the extracted artifact directory. Substitute `arm64` for `x64` on ARM machines.
+On Ubuntu 24.04, run these commands from the directory containing the downloaded archive. Substitute `arm64` for `x64` on ARM machines.
 
 ```sh
 sudo apt install ffmpeg mpv libgtk-3-0t64 libwebkit2gtk-4.1-0
@@ -50,7 +58,7 @@ tar -xzf moonlit-linux-x64.tar.gz
 
 ### macOS
 
-With [Homebrew](https://brew.sh/) installed, run the following in Terminal. Substitute `x64` for `arm64` on Intel Macs. These builds are unsigned command-line executables. If macOS blocks a downloaded build, you can build it locally from source.
+With [Homebrew](https://brew.sh/) installed, run the following in Terminal from the download directory. Substitute `x64` for `arm64` on Intel Macs. These builds are unsigned command-line executables. If macOS blocks a downloaded build, you can build it locally from source.
 
 ```sh
 brew install ffmpeg mpv
@@ -64,6 +72,10 @@ tar -xzf moonlit-macos-arm64.tar.gz
 2. Use names such as `Still.Water.2025.mkv` and `The.Last.Ridge.S01E03.Into.the.Pines.mp4` to help identify movies and episodes. Search by title or episode code, such as `S01E03`.
 3. Click the headphones to choose audio and subtitles. The player prefers English audio when available. Choose **Off** to remember that a track should stay disabled.
 4. Click **Play** or **Resume**. The circular arrow starts the selected title over.
+
+**Scanned file extensions**
+
+`.mkv` `.mp4` `.avi` `.mov` `.m4v` `.ts` `.m2ts` `.webm` `.wmv` `.flv` `.mpg` `.mpeg` `.ogv`
 
 You can also pass one or more folder paths at launch. For example, on Windows use
 
@@ -101,6 +113,8 @@ The following folders contain `cinema.sqlite3`, including local file paths, pref
 If you previously used Promotion Cinema, Moonlit continues using its data folder when it finds the old database and no new one. On Windows, rerun setup with the media tools checked if scans or playback fail.
 
 ## Build from source
+
+Moonlit uses Rust and Wry for the desktop app, SQLite for the library, FFmpeg for media analysis and previews, and mpv for playback.
 
 Install [Rust stable](https://rustup.rs/), Git and the runtime dependencies above. Windows needs Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK. On macOS install Xcode Command Line Tools with `xcode-select --install`. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev`.
 

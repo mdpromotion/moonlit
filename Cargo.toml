@@ -3,7 +3,9 @@ name = "moonlit"
 version = "0.1.0"
 edition = "2024"
 build = "build.rs"
-description = "A desktop library and player for local movies and TV series"
+description = "Local movie and TV library with mpv playback, watch progress and per-series track preferences"
+keywords = ["media-library", "video-player", "mpv", "movies", "tv-series"]
+categories = ["multimedia::video", "gui"]
 repository = "https://github.com/mdpromotion/moonlit"
 readme = "README.md"
 
