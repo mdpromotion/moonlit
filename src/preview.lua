@@ -1,5 +1,5 @@
 -- A paused decoder keeps the demuxer and seek index open across hover requests.
-local opt={parent=''}
+local opt={parent='',idle=8}
 require('mp.options').read_options(opt,'preview')
 local utils=require 'mp.utils'
 local prefix=utils.join_path(os.getenv('TEMP') or '.', 'cinema-'..opt.parent..'-')
@@ -23,7 +23,7 @@ mp.register_event('playback-restart',function()
     if exact then
         if not cache[current] then order[#order+1]=current end
         cache[current]=frame.data
-        if #order>48 then cache[table.remove(order,1)]=nil end
+        if #order>math.min(48,math.floor(8*1024*1024/#frame.data)) then cache[table.remove(order,1)]=nil end
     end
     publish(current,frame.data)
 end)
@@ -37,7 +37,7 @@ mp.add_periodic_timer(0.012,function()
     local key=input:read('*l')
     input:close()
     if not key or not key:match('^%d+$') then
-        if now-idle>8 then mp.commandv('quit') end
+        if now-idle>opt.idle then mp.commandv('quit') end
         return
     end
     idle=now

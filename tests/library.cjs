@@ -9,7 +9,7 @@ for (const [, name] of styles.matchAll(/var\((--[\w-]+)\)/g)) {
   assert.ok(root.includes(name + ':'), 'Missing theme variable ' + name)
 }
 const main = {}, query = { value: '' }, dialog = { close() {}, showModal() {} }
-const elements = { main, dialog, '#query': query, '#notice': {}, '.caption': {} }
+const elements = { '#profile': {options:[{},{},{}],setAttribute(){}}, main, dialog, '#query': query, '#notice': {}, '.caption': {} }
 const messages = []
 const listeners = {}
 const ui = vm.createContext({
@@ -92,3 +92,32 @@ desktop.info(0)
 assert.match(dialog.innerHTML, /Ukrainian/)
 assert.match(dialog.innerHTML, /Q — Quit/)
 assert.doesNotMatch(dialog.innerHTML, /\p{Script=Cyrillic}/u)
+
+// Windows rebuilds the page after Efficiency playback, without rescanning folders.
+const state = { mode: 2, selected: '2-7', query: 'S02E07', x: 120, y: 310 }
+let scroll
+const restored = vm.createContext({
+  ...ui, window: { ...ui.window, libraryReturn: { state, maximized: true } },
+  document: { ...ui.document, documentElement: {} },
+  scrollTo(x, y) { scroll = [x, y] }
+})
+elements['.episodes'] = {}
+vm.runInContext(html.split('<script>')[1].split('</script>')[0], restored)
+assert.equal(messages.at(-1).action, 'restore')
+restored.receive({ ru: true, profile: 'efficiency' })
+restored.receive({ media: { name: {season:2,episode:7,title:'Series'}, scope:'show:series',
+  path:'2-7',duration:1800,info:{},tracks:[] }, history:[30,10,false],selection:[-1,-1] })
+restored.receive({ finished: true })
+assert.equal(elements['#profile'].value, 'efficiency')
+assert.equal(elements['#profile'].options[0].textContent, 'Экономия')
+assert.equal(query.value, state.query)
+assert.deepEqual(scroll, [0, state.y])
+assert.equal(elements['.episodes'].scrollLeft, state.x)
+assert.equal(vm.runInContext('selected', restored), state.selected)
+assert.equal(vm.runInContext('mode', restored), state.mode)
+restored.request('profile', 'quality')
+assert.equal(messages.at(-1).path, 'quality')
+restored.receive({profile:'quality',finished:true})
+assert.equal(elements['#profile'].value,'quality')
+restored.play(0)
+assert.equal(messages.at(-1).state.query, state.query)

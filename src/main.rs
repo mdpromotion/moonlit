@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 
+#[cfg(windows)]
+mod libmpv;
 mod library;
 mod name;
 mod player;
@@ -22,7 +24,9 @@ use tao::{
 #[cfg(windows)]
 use tao::{
     dpi::{PhysicalPosition, PhysicalSize},
-    platform::windows::{EventLoopBuilderExtWindows, IconExtWindows, WindowExtWindows},
+    platform::windows::{
+        EventLoopBuilderExtWindows, IconExtWindows, WindowBuilderExtWindows, WindowExtWindows,
+    },
     window::{Fullscreen, Icon, ResizeDirection, Window},
 };
 #[cfg(windows)]
@@ -283,6 +287,48 @@ fn main() {
             .show();
     }
 }
+
+fn library_view(
+    window: &tao::window::Window,
+    tx: mpsc::Sender<Value>,
+    controls: tao::event_loop::EventLoopProxy<Value>,
+    restore: Value,
+) -> Result<(wry::WebView, WebContext)> {
+    let mut context = WebContext::new(Some(library::home().join("WebView")));
+    let builder = WebViewBuilder::new_with_web_context(&mut context);
+    #[cfg(windows)]
+    let builder = builder.with_background_color((12, 15, 22, 255));
+    #[cfg(not(windows))]
+    let builder = builder.with_initialization_script("window.nativeFrame=true");
+    let builder = builder.with_initialization_script(format!("window.libraryReturn={restore};"));
+    let builder = builder
+        .with_html(include_str!("index.html").replace(
+            "__APP_ICON__",
+            &STANDARD.encode(include_bytes!("../assets/icon.ico")),
+        ))
+        .with_ipc_handler(move |req| {
+            if let Ok(v) = serde_json::from_str::<Value>(req.body()) {
+                if let Some(command) = v["chrome"].as_str() {
+                    let _ = controls.send_event(json!({"chrome":command}));
+                } else {
+                    let _ = tx.send(v);
+                }
+            }
+        })
+        .with_navigation_handler(|url| {
+            url.starts_with("about:blank") || url.starts_with("data:text/html")
+        });
+    #[cfg(target_os = "linux")]
+    let view = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().expect("GTK window container"))?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let view = builder.build(window)?;
+    Ok((view, context))
+}
+
 fn run() -> Result<()> {
     let db = library::db()?;
     for path in std::env::args().skip(1).filter(|s| Path::new(s).is_dir()) {
@@ -301,6 +347,8 @@ fn run() -> Result<()> {
     #[cfg(windows)]
     let builder = builder
         .with_background_color((12, 15, 22, 255))
+        // WebView2 and mpv draw into child windows. The host needs no backing bitmap.
+        .with_no_redirection_bitmap(true)
         .with_decorations(false)
         .with_window_icon(Some(Icon::from_resource(1, None)?));
     let window = builder.build(&events)?;
@@ -317,12 +365,33 @@ fn run() -> Result<()> {
         let emit = |v: Value| {
             let _ = proxy.send_event(v);
         };
+        let mut paths = Vec::<String>::new();
+        let mut playback_error = None;
         for req in rx {
+            let mut unloaded = false;
             let result = (|| -> Result<()> {
                 let ru = library::russian(&db)?;
-                emit(json!({"ru":ru}));
+                let profile = player::profile(&db)?;
+                emit(json!({"ru":ru,"profile":profile}));
                 let path = req["path"].as_str().unwrap_or_default();
                 match req["action"].as_str() {
+                    Some("profile") => {
+                        player::save_option(&db, "mode", path)?;
+                        emit(json!({"profile":player::profile(&db)?}));
+                        return Ok(());
+                    }
+                    Some("restore") => {
+                        emit(json!({"roots":library::folders(&db)?}));
+                        let mut cached = db.prepare("SELECT data FROM media WHERE path=?")?;
+                        for path in &paths {
+                            let data: String = cached.query_row([path], |row| row.get(0))?;
+                            emit(library::item_event(&db, &serde_json::from_str(&data)?)?);
+                        }
+                        if let Some(error) = playback_error.take() {
+                            emit(json!({"error":error}));
+                        }
+                        return Ok(());
+                    }
                     Some("language") => {
                         db.execute(
                             "INSERT OR REPLACE INTO settings VALUES('language',?)",
@@ -369,15 +438,19 @@ fn run() -> Result<()> {
                                 req["index"].as_i64().unwrap_or(-2),
                             )?;
                         } else {
-                            emit(json!({"playing":true}));
+                            unloaded = cfg!(windows) && profile == "efficiency";
+                            emit(json!({"playing":true, "unload":unloaded}));
                             let result =
                                 player::play(&db, &media, req["restart"] == true, hwnd, |action| {
                                     emit(json!({"video":action}))
                                 });
-                            emit(json!({"playing":false}));
+                            emit(json!({"playing":false, "restore":req["state"]}));
                             result?;
                             // Restore the library before FFmpeg decodes the resume frame.
                             library::capture_resume(&db, &media)?;
+                            if unloaded {
+                                return Ok(());
+                            }
                         }
                         emit(library::item_event(&db, &media)?);
                         let mut rows=db.prepare("SELECT data FROM media WHERE json_extract(data,'$.scope')=? AND path<>?")?;
@@ -396,45 +469,32 @@ fn run() -> Result<()> {
                     Some("scan") => {}
                     _ => return Ok(()),
                 }
-                library::scan(&db, emit)
+                paths.clear();
+                library::scan(&db, |event| {
+                    if let Some(path) = event["media"]["path"].as_str() {
+                        paths.push(path.to_owned());
+                    }
+                    emit(event);
+                })
             })();
+            // The new page will request its snapshot once its IPC handler is ready.
+            if unloaded {
+                playback_error = result.err().map(|e| format!("{e:#}"));
+                continue;
+            }
             if let Err(e) = result {
                 emit(json!({"error":format!("{e:#}")}));
             }
             emit(json!({"finished":true}));
         }
     });
-    let mut context = WebContext::new(Some(library::home().join("WebView")));
-    let builder = WebViewBuilder::new_with_web_context(&mut context);
-    #[cfg(windows)]
-    let builder = builder.with_background_color((12, 15, 22, 255));
-    #[cfg(not(windows))]
-    let builder = builder.with_initialization_script("window.nativeFrame=true");
-    let builder = builder
-        .with_html(include_str!("index.html").replace(
-            "__APP_ICON__",
-            &STANDARD.encode(include_bytes!("../assets/icon.ico")),
-        ))
-        .with_ipc_handler(move |req| {
-            if let Ok(v) = serde_json::from_str::<Value>(req.body()) {
-                if let Some(command) = v["chrome"].as_str() {
-                    let _ = controls.send_event(json!({"chrome":command}));
-                } else {
-                    let _ = tx.send(v);
-                }
-            }
-        })
-        .with_navigation_handler(|url| {
-            url.starts_with("about:blank") || url.starts_with("data:text/html")
-        });
-    #[cfg(target_os = "linux")]
-    let view = {
-        use tao::platform::unix::WindowExtUnix;
-        use wry::WebViewBuilderExtUnix;
-        builder.build_gtk(window.default_vbox().expect("GTK window container"))?
+    let create_view = move |window: &tao::window::Window, restore: Value| {
+        library_view(window, tx.clone(), controls.clone(), restore)
     };
-    #[cfg(not(target_os = "linux"))]
-    let view = builder.build(&window)?;
+    #[cfg(windows)]
+    let mut view = Some(create_view(&window, Value::Null)?);
+    #[cfg(not(windows))]
+    let view = Some(create_view(&window, Value::Null)?);
     #[cfg(windows)]
     ensure!(
         unsafe { SetWindowSubclass(hwnd as _, Some(restore_video_focus), 1, 0) } != 0,
@@ -494,21 +554,46 @@ fn run() -> Result<()> {
                     playing = state;
                     #[cfg(windows)]
                     if playing {
-                        let _ = view.focus_parent();
-                        let _ = view.set_visible(false);
+                        if let Some((page, _)) = &view {
+                            let _ = page.focus_parent();
+                            let _ = page.set_visible(false);
+                        }
+                        if data["unload"] == true {
+                            view.take();
+                        }
                         player_window.begin(&window);
-                    } else {
+                    } else if !closing {
                         player_window.finish(&window);
                         let _ = player_window.save(&settings);
-                        let _ = view.set_visible(true);
-                        let _ = view.focus();
+                        if view.is_none() {
+                            match create_view(
+                                &window,
+                                json!({"state":data["restore"], "maximized":window.is_maximized()}),
+                            ) {
+                                Ok(new_view) => view = Some(new_view),
+                                Err(err) => {
+                                    rfd::MessageDialog::new()
+                                        .set_title("Moonlit")
+                                        .set_description(err.to_string())
+                                        .show();
+                                    *flow = ControlFlow::Exit;
+                                    return;
+                                }
+                            }
+                        }
+                        if let Some((page, _)) = &view {
+                            let _ = page.set_visible(true);
+                            let _ = page.focus();
+                        }
                     }
                     if closing && !playing {
                         *flow = ControlFlow::Exit;
                     }
                     return;
                 }
-                let _ = view.evaluate_script(&format!("receive({data})"));
+                if let Some((page, _)) = &view {
+                    let _ = page.evaluate_script(&format!("receive({data})"));
+                }
             }
             #[cfg(windows)]
             Event::WindowEvent {
@@ -516,7 +601,9 @@ fn run() -> Result<()> {
                 ..
             } if maximized != window.is_maximized() => {
                 maximized = window.is_maximized();
-                let _ = view.evaluate_script(&format!("window.setMaximized?.({maximized})"));
+                if let Some((page, _)) = &view {
+                    let _ = page.evaluate_script(&format!("window.setMaximized?.({maximized})"));
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
