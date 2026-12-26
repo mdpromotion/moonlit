@@ -308,6 +308,7 @@ local function accept_frame(line)
     local time,slot=line:match('^(%d+):([01]):[01]$')
     if time and time==thumb.wanted and thumb.job and not thumb.stopping then
         thumb.frame,thumb.slot=line,slot
+        if opt.embedded==1 and schedule then schedule() end
     end
 end
 mp.register_script_message('moonlit-frame',accept_frame)
@@ -655,7 +656,7 @@ local function tick()
     timer=nil
     draw()
     if not active then return end
-    local fast=opt.adaptive==0 or animating or feedback or drag or adjusting or thumb.shown
+    local fast=opt.adaptive==0 or animating or feedback or drag or adjusting or (opt.embedded==0 and thumb.shown)
     if fast or panel or (until_time or 0)>mp.get_time() or (motion.controls or 0)>0 then
         schedule(fast and 1/60 or 0.1)
     end
