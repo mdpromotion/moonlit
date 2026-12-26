@@ -33,8 +33,8 @@ en.WebView=Install Microsoft WebView2 for the library (requires internet)
 ru.WebView=Установить Microsoft WebView2 для медиатеки (нужен интернет)
 en.FFmpeg=Install FFmpeg and ffprobe for scanning and thumbnails
 ru.FFmpeg=Установить FFmpeg и ffprobe для сканирования и миниатюр
-en.Player=Install mpv for video playback
-ru.Player=Установить mpv для воспроизведения видео
+en.Player=Install libmpv for video playback
+ru.Player=Установить libmpv для воспроизведения видео
 en.Failed=Could not install WebView2. Check your internet connection and retry.
 ru.Failed=Не удалось установить WebView2. Проверьте подключение к интернету и повторите попытку.
 
@@ -49,8 +49,7 @@ Source: "{#Input}MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "{#Input}moonlit.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Input}ffmpeg.exe"; DestDir: "{app}\bin"; Tasks: ffmpeg; Flags: ignoreversion
 Source: "{#Input}ffprobe.exe"; DestDir: "{app}\bin"; Tasks: ffmpeg; Flags: ignoreversion
-Source: "{#Input}mpv.exe"; DestDir: "{app}\bin"; Tasks: mpv; Flags: ignoreversion
-Source: "{#Input}mpv.com"; DestDir: "{app}\bin"; Tasks: mpv; Flags: ignoreversion
+Source: "{#Input}libmpv-2.dll"; DestDir: "{app}\bin"; Tasks: mpv; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Moonlit"; Filename: "{app}\moonlit.exe"
