@@ -42,12 +42,12 @@ try {
     }
 
     $mpv = @{
-        x64 = @('x86_64', 'f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a')
-        arm64 = @('aarch64', '203edeadd55bc82ccf2ef4cd64ce9030d80d2811eb1b7ca50386e5951db70ddd')
-        x86 = @('i686', '74ef18a631270a62f94199656fed4b220d6d6526217b0c4ddda662fff3d5ce27')
+        x64 = @('x86_64', '9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5')
+        arm64 = @('aarch64', '2d6c2be4386b90a7f93340df0382272b16769849e1002a055a85dbc7a31786d9')
+        x86 = @('i686', '4beccad6cfb402316774601f17a7b5627571545175fbb1af4e6407e1428850ee')
     }
     $cpu, $hash = $mpv[$arch]
-    Get-VerifiedArchive "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-$cpu-20261210-git-afd386480c.7z" $hash "$stage\mpv.7z"
+    Get-VerifiedArchive "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-$cpu-20261210-git-afd386480c.7z" $hash "$stage\mpv-dev.7z"
 
     if ($arch -eq 'x86') {
         $url = 'https://github.com/sudo-nautilus/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win32-lgpl.zip'
@@ -64,8 +64,8 @@ try {
     Get-VerifiedArchive $url $hash "$stage\ffmpeg.zip"
     & $sevenZip e -y "-o$stage" "$stage\ffmpeg.zip" '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' | Out-Null
     if ($LASTEXITCODE) { throw 'FFmpeg extraction failed' }
-    & $sevenZip e -y "-o$stage" "$stage\mpv.7z" mpv.exe mpv.com | Out-Null
-    if ($LASTEXITCODE) { throw 'mpv extraction failed' }
+    & $sevenZip e -y "-o$stage" "$stage\mpv-dev.7z" -r libmpv-2.dll | Out-Null
+    if ($LASTEXITCODE -or !(Test-Path "$stage\libmpv-2.dll")) { throw 'libmpv extraction failed' }
 
     $bootstrap = "$stage\MicrosoftEdgeWebview2Setup.exe"
     curl.exe --fail --silent --show-error --location --retry 3 -o $bootstrap 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
