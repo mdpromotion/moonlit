@@ -82,9 +82,11 @@ mp.register_event('file-loaded',function()
     resume()
 end)
 if opt.embedded==0 then
+    local saved_at
     mp.observe_property('time-pos','number',function(_,v)
         if active and v then
-            if not last or math.floor(last) ~= math.floor(v) then emit('pos',v) end
+            local now=mp.get_time()
+            if not saved_at or now-saved_at>=5 then emit('pos',v);saved_at=now end
             last=v
         end
     end)

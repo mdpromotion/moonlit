@@ -265,6 +265,7 @@ impl Api {
             (self.observe)(main.handle, 1, c"time-pos".as_ptr(), MPV_FORMAT_DOUBLE)
         })?;
         let mut last: Option<f64> = None;
+        let mut saved_at: Option<std::time::Instant> = None;
         let mut preview: Option<Player<'_>> = None;
         loop {
             let mut closed = false;
@@ -272,7 +273,8 @@ impl Api {
                 Update::Closed => break,
                 Update::Idle => {}
                 Update::Position(pos) => {
-                    if last.is_none_or(|v| v.floor() != pos.floor()) {
+                    if saved_at.is_none_or(|t| t.elapsed().as_secs() >= 5) {
+                        saved_at = Some(std::time::Instant::now());
                         receive(&format!("PC:pos:{pos}"))?;
                     }
                     last = Some(pos);
