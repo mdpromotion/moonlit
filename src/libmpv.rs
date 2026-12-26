@@ -96,6 +96,19 @@ pub fn load() -> Result<Option<&'static Api>> {
     }
 }
 
+// Drop after both decoders, including error paths where Lua shutdown can race a frame write.
+struct PreviewFiles;
+impl Drop for PreviewFiles {
+    fn drop(&mut self) {
+        if let Some(dir) = std::env::var_os("TEMP") {
+            for slot in 0..=1 {
+                let name = format!("cinema-{}-{slot}.bgra", std::process::id());
+                let _ = std::fs::remove_file(Path::new(&dir).join(name));
+            }
+        }
+    }
+}
+
 struct Player<'a> {
     api: &'a Api,
     handle: Handle,
@@ -108,6 +121,7 @@ impl Drop for Player<'_> {
 
 enum Update {
     Idle,
+    Other,
     Closed,
     Message(String),
     Position(f64),
@@ -161,6 +175,7 @@ impl Player<'_> {
         unsafe {
             let e = &*(self.api.wait)(self.handle, timeout);
             match e.id {
+                0 => return Ok(Update::Idle),
                 1 => return Ok(Update::Closed), // MPV_EVENT_SHUTDOWN
                 // mpv_event_end_file starts with mpv_end_file_reason.
                 7 => return Ok(Update::End(*e.data.cast::<c_int>())),
@@ -184,7 +199,7 @@ impl Player<'_> {
                 _ => {}
             }
         }
-        Ok(Update::Idle)
+        Ok(Update::Other)
     }
 }
 
@@ -218,7 +233,10 @@ impl Api {
         player.scripts(&[&script.to_string_lossy()])?;
         player.option(
             "script-opts",
-            &format!("preview-parent={},preview-idle={idle}", std::process::id()),
+            &format!(
+                "preview-embedded=1,preview-parent={},preview-idle={idle}",
+                std::process::id()
+            ),
         )?;
         player.start(path)?;
         Ok(player)
@@ -231,6 +249,7 @@ impl Api {
         script: &Path,
         receive: &mut dyn FnMut(&str) -> Result<()>,
     ) -> Result<()> {
+        let _files = PreviewFiles;
         let mut main = self.player()?;
         main.option("input-default-bindings", "yes")?;
         main.option("input-vo-keyboard", "yes")?;
@@ -266,12 +285,22 @@ impl Api {
         })?;
         let mut last: Option<f64> = None;
         let mut saved_at: Option<std::time::Instant> = None;
+        let mut wanted = String::new();
+        let mut listening = false;
+        let mut awaiting_frame = false;
         let mut preview: Option<Player<'_>> = None;
         loop {
             let mut closed = false;
-            match main.next(if preview.is_some() { 0.1 } else { -1.0 })? {
+            let timeout = if preview.is_none() {
+                -1.0
+            } else if awaiting_frame {
+                0.016
+            } else {
+                0.5
+            };
+            match main.next(timeout)? {
                 Update::Closed => break,
-                Update::Idle => {}
+                Update::Idle | Update::Other => {}
                 Update::Position(pos) => {
                     if saved_at.is_none_or(|t| t.elapsed().as_secs() >= 5) {
                         saved_at = Some(std::time::Instant::now());
@@ -287,8 +316,17 @@ impl Api {
                 Update::End(_) => {}
                 Update::Message(line) => {
                     if let Some(width) = line.strip_prefix("PC:preview:") {
+                        listening = false;
+                        wanted.clear();
+                        awaiting_frame = true;
                         preview = self.preview(path, script, width.parse()?, idle).ok();
                         closed = preview.is_none();
+                    } else if let Some(key) = line.strip_prefix("PC:seek-preview:") {
+                        wanted = key.to_owned();
+                        awaiting_frame = key != "-";
+                        if listening && let Some(p) = &preview {
+                            closed = p.command(&["script-message", "moonlit-seek", key]).is_err();
+                        }
                     } else if line.starts_with("PC:preview-stop:") {
                         closed = true;
                     } else {
@@ -297,7 +335,26 @@ impl Api {
                 }
             }
             if let Some(p) = &mut preview {
-                closed |= matches!(p.next(0.)?, Update::Closed);
+                loop {
+                    match p.next(0.) {
+                        Ok(Update::Message(line)) if line == "ready" => {
+                            listening = true;
+                            closed |= p
+                                .command(&["script-message", "moonlit-seek", &wanted])
+                                .is_err();
+                        }
+                        Ok(Update::Message(line)) if line.split(':').next() == Some(&wanted) => {
+                            awaiting_frame = !line.ends_with(":1");
+                            main.command(&["script-message", "moonlit-frame", &line])?;
+                        }
+                        Ok(Update::Closed | Update::End(_)) | Err(_) => {
+                            closed = true;
+                            break;
+                        }
+                        Ok(Update::Idle) => break,
+                        _ => {}
+                    }
+                }
             }
             if closed {
                 let status = if preview.is_some() {
@@ -312,6 +369,35 @@ impl Api {
         if let Some(pos) = last {
             receive(&format!("PC:pos:{pos}"))?;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires libmpv and CINEMA_TEST_CLIP lasting at least two seconds"]
+    fn preview_refines_latest_request() -> Result<()> {
+        let api = load()?.context("missing libmpv")?;
+        let mut options = Command::new("mpv");
+        options.args([
+            "--pause",
+            "--vo=null",
+            "--ao=null",
+            "--script=tests/preview.lua",
+        ]);
+        let mut exact = false;
+        api.play(
+            &options,
+            &std::env::var("CINEMA_TEST_CLIP")?,
+            Path::new("src/preview.lua"),
+            &mut |line| {
+                exact |= line == "PC:exact:1";
+                Ok(())
+            },
+        )?;
+        assert!(exact);
         Ok(())
     }
 }

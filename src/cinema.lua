@@ -239,12 +239,17 @@ local prefix=utils.join_path(os.getenv('TEMP') or '.', 'cinema-'..mp.get_propert
 local thumb={}
 local function request(key)
     if thumb.wanted==key then return end
+    if opt.embedded==1 then
+        thumb.wanted=key
+        emit('seek-preview',key)
+        return
+    end
     local file=io.open(prefix..'request','w')
     if file then file:write(key);file:close();thumb.wanted=key end
 end
 local function clear_preview()
     if thumb.shown then mp.commandv('overlay-remove',42);thumb.shown=nil end
-    if thumb.frame then thumb.previous,thumb.frame=thumb.frame,nil end
+    thumb.frame=nil
     if thumb.job then request('-') end
 end
 local function cleanup()
@@ -275,16 +280,17 @@ local function start_preview(key,scale)
     end
     if not thumb.job and mp.get_time()>=(thumb.retry or 0) then
         cleanup()
-        thumb.wanted,thumb.frame,thumb.previous=nil,nil,nil
-        request(key)
+        thumb.wanted,thumb.frame=nil,nil
         local size=width..':'..height
         local filter='lavfi=[scale='..size..':force_original_aspect_ratio=decrease,pad='..size..':(ow-iw)/2:(oh-ih)/2,format=bgra]'
         thumb.width,thumb.height=width,height
         if opt.embedded==1 then
             thumb.job=true
             emit('preview',width)
+            request(key)
             return
         end
+        request(key)
         thumb.job=mp.command_native_async({
             name='subprocess',playback_only=true,
             args={os.getenv('CINEMA_MPV') or 'mpv.exe','--no-config','--no-ytdl','--pause',
@@ -298,28 +304,31 @@ local function start_preview(key,scale)
         end)
     end
 end
+local function accept_frame(line)
+    local time,slot=line:match('^(%d+):([01]):[01]$')
+    if time and time==thumb.wanted and thumb.job and not thumb.stopping then
+        thumb.frame,thumb.slot=line,slot
+    end
+end
+mp.register_script_message('moonlit-frame',accept_frame)
 local function preview(second,cx,bottom,scale)
     local key=tostring(second)
     start_preview(key,scale)
     if not thumb.job or thumb.stopping then return end
     request(key)
     local width,height=thumb.width,thumb.height
-    local info=io.open(prefix..'ready','r')
-    if info then
-        local line=info:read('*l') or ''
-        info:close()
-        local time,slot=line:match('^(%d+):([01]):([01])$')
-        if time and (thumb.shown or time==key or line~=thumb.previous) then thumb.frame,thumb.slot=line,slot end
+    if opt.embedded==0 then
+        local info=io.open(prefix..'ready','r')
+        if info then accept_frame(info:read('*l') or '');info:close() end
     end
     if not thumb.frame then return end
-    local px=math.floor(cx*scale-width/2)
     local py=math.floor(bottom*scale-height)
-    local stamp=thumb.frame..':'..px..':'..py
-    if thumb.shown~=stamp then
-        mp.commandv('overlay-add',42,px,py,prefix..thumb.slot..'.bgra',0,'bgra',width,height,width*4)
-        thumb.shown=stamp
+    if thumb.shown~=thumb.frame or thumb.y~=py then
+        thumb.x,thumb.y=math.floor(cx*scale-width/2),py
+        mp.commandv('overlay-add',42,thumb.x,py,prefix..thumb.slot..'.bgra',0,'bgra',width,height,width*4)
+        thumb.shown=thumb.frame
     end
-    return width/scale,height/scale
+    return width/scale,height/scale,thumb.x/scale
 end
 
 local adjusting,slider
@@ -478,9 +487,9 @@ local function draw()
         local cx=math.max(left+101,math.min(finish-101,mx))
         local bottom=line-46+math.floor(7*(1-zoom))
         local second=math.min(math.floor(dur*fraction),math.max(0,math.ceil(dur)-1))
-        local pw,ph=preview(second,cx,bottom,w/W)
+        local pw,ph,px=preview(second,cx,bottom,w/W)
         if pw then
-            box(cx-pw/2-3,bottom-ph-3,pw+6,ph+6,5,base,0x18)
+            box(px-3,bottom-ph-3,pw+6,ph+6,5,base,0x18)
         end
         box(cx-37,bottom+5,74,27,13,base,fade.tooltip)
         text(cx,bottom+18,clock(second),16,white,5)
