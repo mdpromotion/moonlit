@@ -55,6 +55,7 @@ dialog label{display:grid;gap:6px;margin:16px 0;font-weight:600}
 select{width:100%;min-width:0;padding:10px;border-radius:8px;font:15px "Segoe UI";color:white;background:#0c1019;border:1px solid #333c50;cursor:pointer}
 select:focus-visible{outline:2px solid var(--accent)}
 .shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(218px,1fr));gap:22px 18px}
+.episodes[hidden]{display:none}
 .episodes{display:flex;gap:16px;overflow:auto;scrollbar-color:#373e4d transparent;scrollbar-width:thin;padding:3px 2px 14px}
 .episodes button{flex:0 0 190px;width:190px}
 .tile{background:transparent;padding:0;text-align:left;overflow:hidden;min-width:0;border-radius:12px}
@@ -265,6 +266,24 @@ function tile(m,label,meta,active=false,current=false){
  <div class="thumb ${m.hidden?'spoiler':''}">${image(m,true)}${m.hidden?`<span class="spoiler-label">${t('Preview hidden','Кадр скрыт')}</span>`:''}<span class="badge">${m.h[2]?'✓ ':''}${clock(m.duration)}</span>
  ${current?'<span class="marker"></span>':''}<div class="bar" style="width:${Math.min(100,100*m.h[0]/(m.duration||1))}%"></div></div><b>${esc(label)}</b><span class="meta">${esc(meta)}</span></button>`
 }
+function updateTiles(row,entries){
+ const previous=new Map(Array.from(row.children,node=>[node.tileKey,node]))
+ const nodes=entries.map(([key,html])=>{
+   let node=previous.get(key)
+   if(node?.tileHtml!==html){
+     const template=document.createElement('template')
+     template.innerHTML=html
+     node=template.content.firstElementChild
+     node.tileKey=key
+     node.tileHtml=html
+   }else previous.delete(key)
+   return node
+ })
+ for(const node of previous.values())node.remove()
+ nodes.forEach((node,i)=>{
+   if(row.children[i]!==node)row.insertBefore(node,row.children[i]||null)
+ })
+}
 function draw(){
  const term=$('#query').value.trim().toLowerCase()
  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i===mode))
@@ -295,17 +314,31 @@ function draw(){
  const m=card.matches.find(m=>m.path===selected)||card.m,n=m.name,v=m.info
  const meta=[n.year,v.genre,clock(m.duration)].filter(Boolean).map(esc).join(' &nbsp; · &nbsp; ')
  const offset=m.h[0]
- main.innerHTML=`<section class="hero ${m.hidden?'spoiler':''}">${image(m)}<div class="copy">
+ const hero=`<section class="hero ${m.hidden?'spoiler':''}">${image(m)}<div class="copy">
  <h1>${esc(n.title)}</h1>
  <div class="meta">${meta}</div>
  ${ep(m)?`<div class="episode-title"><span>${ep(m)}</span>${esc(n.caption)}</div>`:''}
  <div class="actions row"><button class="primary" onclick="play(${m.id})">${icon('play')}${offset?t('Resume at ','С ')+clock(offset):m.h[2]?t('Watch again','Смотреть снова'):t('Play','Смотреть')}</button>
  ${offset?action('restart',t('Start over','С начала'),`play(${m.id},true)`):''}
  ${action('tracks',t('Audio & subtitles','Звук и субтитры'),`trackMenu(${m.id})`)}
- ${action('info',t('Details','Подробнее'),`info(${m.id})`)}</div></div></section>
- <section>${ep(m)?`<h2>${t('Episodes','Серии')}</h2><div class="episodes">${card.group.map(x=>tile(x,x.name.caption||ep(x),[x.name.caption&&ep(x),x.h[0]?clock(x.h[0]):''].filter(Boolean).join(' · '),m===x,card.current===x&&!x.h[2])).join('')}</div>`:''}
- <h2>${t(['All titles','Movies','Series'],['Вся медиатека','Фильмы','Сериалы'])[mode]}</h2><div class="shelf">${cards.map(c=>tile(c.m,c.m.name.title,ep(c.m)?`${t('Series · Episodes','Сериал · Серий')}: ${c.group.length}`:[t('Movie','Фильм'),c.m.name.year].filter(Boolean).join(' · '))).join('')}</div></section>`
- const active=$('.active'); if(active)active.parentNode.scrollLeft=active.offsetLeft-active.parentNode.offsetLeft-70
+ ${action('info',t('Details','Подробнее'),`info(${m.id})`)}</div></div></section>`
+ if(!main.querySelector('.shelf')){
+   main.innerHTML='<section class="hero"></section><section><h2></h2><div class="episodes"></div><h2></h2><div class="shelf"></div></section>'
+ }
+ const heading=main.firstElementChild
+ if(heading.source!==hero){
+   heading.outerHTML=hero
+   main.firstElementChild.source=hero
+ }
+ const episodes=main.querySelector('.episodes'),shelf=main.querySelector('.shelf')
+ episodes.hidden=episodes.previousElementSibling.hidden=!ep(m)
+ episodes.previousElementSibling.textContent=t('Episodes','Серии')
+ shelf.previousElementSibling.textContent=t(['All titles','Movies','Series'],['Вся медиатека','Фильмы','Сериалы'])[mode]
+ updateTiles(episodes,ep(m)?card.group.map(x=>[x.path,tile(x,x.name.caption||ep(x),[x.name.caption&&ep(x),x.h[0]?clock(x.h[0]):''].filter(Boolean).join(' · '),m===x,card.current===x&&!x.h[2])]):[])
+ updateTiles(shelf,cards.map(c=>[c.m.scope,tile(c.m,c.m.name.title,ep(c.m)?`${t('Series · Episodes','Сериал · Серий')}: ${c.group.length}`:[t('Movie','Фильм'),c.m.name.year].filter(Boolean).join(' · '))]))
+ const active=$('.active')
+ if(active && episodes.activeTile!==active)episodes.scrollLeft=active.offsetLeft-episodes.offsetLeft-70
+ episodes.activeTile=active
 }
 function show(body){dialog.innerHTML=action('close',t('Close','Закрыть'),'dialog.close()')+body;dialog.showModal()}
 function showFolders(){
