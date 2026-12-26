@@ -13,13 +13,18 @@ local function emit(key, value)
     if opt.embedded==1 then mp.commandv('script-message','moonlit-event',line)
     else mp.msg.info(line) end
 end
+local track_cache
 local function tracks(key)
-    local list = {}
-    for _, t in ipairs(mp.get_property_native('track-list')) do
-        if t.type == kind[key] and t['ff-index'] then list[#list+1] = t end
+    if not track_cache then
+        track_cache={aid={},sid={}}
+        for _,t in ipairs(mp.get_property_native('track-list',{})) do
+            local list=t.type=='audio' and track_cache.aid or t.type=='sub' and track_cache.sid
+            if list and t['ff-index'] then list[#list+1]=t end
+        end
     end
-    return list
+    return track_cache[key] or {}
 end
+mp.observe_property('track-list','native',function() track_cache=nil end)
 local function remember(key)
     if not active or pending[key] then return end
     local id = mp.get_property_number(key)
@@ -53,6 +58,7 @@ local function resume()
 end
 mp.register_event('file-loaded',function()
     if active then mp.commandv('quit'); return end
+    track_cache=nil
     for key,index in pairs({aid=opt.aid,sid=opt.sid}) do
         local id = 'no'
         if index >= 0 then
