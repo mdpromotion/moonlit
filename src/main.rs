@@ -302,7 +302,34 @@ fn library_view(
     #[cfg(not(windows))]
     let builder = builder.with_initialization_script("window.nativeFrame=true");
     let builder = builder.with_initialization_script(format!("window.libraryReturn={restore};"));
+    let (images, requests) = mpsc::channel::<(i64, wry::RequestAsyncResponder)>();
+    let reader = rusqlite::Connection::open_with_flags(
+        library::home().join("cinema.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    thread::spawn(move || {
+        for (id, respond) in requests {
+            let jpeg = library::image(&reader, id).ok();
+            respond.respond(
+                wry::http::Response::builder()
+                    .status(if jpeg.is_some() { 200 } else { 404 })
+                    .header("Content-Type", "image/jpeg")
+                    .header("Cache-Control", "no-store")
+                    .body(jpeg.unwrap_or_default())
+                    .unwrap(),
+            );
+        }
+    });
     let builder = builder
+        .with_asynchronous_custom_protocol("moonlit".into(), move |_, req, respond| {
+            let id = req
+                .uri()
+                .path()
+                .strip_prefix('/')
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_default();
+            let _ = images.send((id, respond));
+        })
         .with_html(include_str!("index.html").replace(
             "__APP_ICON__",
             &STANDARD.encode(include_bytes!("../assets/icon.ico")),

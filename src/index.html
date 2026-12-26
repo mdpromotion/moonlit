@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: moonlit: http://moonlit.localhost">
 <title>Moonlit</title>
 <style>
 *{box-sizing:border-box}
@@ -257,7 +257,8 @@ function markSpoilers(group){
 }
 function image(m,lazy=false){
  const src=m.resume||m.picture
- return src?`<img alt="" decoding="async" ${lazy?'loading="lazy"':''} src="data:image/jpeg;base64,${src}">`:''
+ const base=window.nativeFrame?'moonlit://localhost':'http://moonlit.localhost'
+ return src?`<img alt="" decoding="async" ${lazy?'loading="lazy"':''} src="${base}/${Number(src)}">`:''
 }
 function tile(m,label,meta,active=false,current=false){
  return `<button class="tile ${active?'active':''}" onclick="choose(${m.id})" title="${esc(label)}">
