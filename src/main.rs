@@ -766,6 +766,10 @@ fn pin_toggles_native_topmost_and_shadow() {
         assert_eq!(style as u32 & WS_EX_TOPMOST != 0, pinned);
         assert_eq!(shadow::attached(&window), pinned);
     }
+    player.suppress_shadow = true;
+    player.command(&window, "pin");
+    assert!(window.is_always_on_top());
+    assert!(!shadow::attached(&window));
 }
 
 #[cfg(windows)]
@@ -820,4 +824,75 @@ fn fullscreen_covers_monitor_and_restores_window() {
 fn embedded_window_and_tray_icons_load() {
     Icon::from_resource(1, None).unwrap();
     tray_icon::Icon::from_resource(1, Some((32, 32))).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an isolated LOCALAPPDATA under target and CINEMA_TEST_CLIP"]
+fn library_image_and_browser_release() -> Result<()> {
+    use std::time::{Duration, Instant};
+    use tao::platform::run_return::EventLoopExtRunReturn;
+    use wry::WebViewExtWindows;
+    let root = std::env::current_dir()?.join("target").canonicalize()?;
+    ensure!(
+        std::env::var("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)?
+            .canonicalize()?
+            .starts_with(root),
+        "Use an isolated test directory"
+    );
+    let db = library::db()?;
+    let media = library::load(&db, Path::new(&std::env::var("CINEMA_TEST_CLIP")?))?;
+    let item = library::item_event(&db, &media)?;
+    let mut events = EventLoopBuilder::<Value>::with_user_event()
+        .with_any_thread(true)
+        .build();
+    let window = WindowBuilder::new().with_visible(false).build(&events)?;
+    let (tx, rx) = mpsc::channel();
+    let view = library_view(&window, tx, events.create_proxy(), Value::Null)?;
+    let mut pid = 0;
+    unsafe {
+        view.0.webview().BrowserProcessId(&mut pid)?;
+    }
+    let alive = || -> Result<bool> {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()?;
+        ensure!(out.status.success(), "tasklist failed");
+        Ok(String::from_utf8_lossy(&out.stdout).contains("msedgewebview2.exe"))
+    };
+    assert!(alive()?, "WebView2 browser PID missing");
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut loaded = false;
+    events.run_return(|_, _, flow| {
+        *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(25));
+        if let Ok(msg) = rx.try_recv() {
+            if msg["action"] == "scan" {
+                view.0.evaluate_script(&format!(r#"
+                    receive({item}); receive({{finished:true}});
+                    const cover=document.querySelector('.hero img');
+                    const card=document.querySelector('.shelf button');
+                    draw();
+                    cover.decode().then(()=>window.ipc.postMessage(JSON.stringify({{loaded:cover.naturalWidth>0 && card===document.querySelector('.shelf button')}})));
+                "#)).unwrap();
+            } else if let Some(ok) = msg["loaded"].as_bool() {
+                loaded = ok;
+                *flow = ControlFlow::Exit;
+            }
+        }
+        if Instant::now() > deadline {
+            *flow = ControlFlow::Exit;
+        }
+    });
+    drop(view);
+    assert!(
+        loaded,
+        "WebView did not decode the cover or reused card was lost"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while alive()? {
+        ensure!(Instant::now() < deadline, "WebView2 browser still running");
+        thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
 }
