@@ -40,7 +40,9 @@ For UI changes, try an empty library, a movie and a partially watched series. Ch
 
 ## Package a build
 
-The [build workflow](.github/workflows/build.yml) lists the supported target triples. Start it manually with **Run workflow**. The [test workflow](.github/workflows/tests.yml) runs after a pull request merges into main. Linux and macOS archives preserve executable permissions and include a SHA-256 sidecar. Windows artifacts are standalone Inno Setup installers.
+Open [Actions → Build](https://github.com/mdpromotion/moonlit/actions/workflows/build.yml) and click **Run workflow**. All seven targets are checked by default. Leave at least one checked. For example, to build only Linux and macOS, clear the three Windows checkboxes and click **Run workflow**.
+
+The [test workflow](.github/workflows/tests.yml) runs after a pull request merges into main. Linux and macOS archives preserve executable permissions and include a SHA-256 sidecar. Windows artifacts are standalone Inno Setup installers.
 
 For example, to package Windows ARM64, install Inno Setup 6.4+ or 7, 7-Zip, the Visual Studio ARM64 C++ build tools and Windows SDK, then run
 
