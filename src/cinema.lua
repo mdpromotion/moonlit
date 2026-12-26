@@ -1,5 +1,5 @@
 local assdraw = require 'mp.assdraw'
-local opt = {aid=-1, sid=-1, ru=0}
+local opt = {embedded=0, aid=-1, sid=-1, ru=0, mode='balanced', adaptive=1, stats=0, speed=1, zoom=0}
 require('mp.options').read_options(opt, 'cinema')
 local function tr(en,ru) return opt.ru == 1 and ru or en end
 local kind = {aid='audio', sid='sub'}
@@ -9,15 +9,22 @@ local standalone = os.getenv('CINEMA_STANDALONE') == '1'
 local active, last, pending = false, nil, {}
 
 local function emit(key, value)
-    mp.msg.info('PC:' .. key .. ':' .. tostring(value))
+    local line='PC:' .. key .. ':' .. tostring(value)
+    if opt.embedded==1 then mp.commandv('script-message','moonlit-event',line)
+    else mp.msg.info(line) end
 end
+local track_cache
 local function tracks(key)
-    local list = {}
-    for _, t in ipairs(mp.get_property_native('track-list')) do
-        if t.type == kind[key] and t['ff-index'] then list[#list+1] = t end
+    if not track_cache then
+        track_cache={aid={},sid={}}
+        for _,t in ipairs(mp.get_property_native('track-list',{})) do
+            local list=t.type=='audio' and track_cache.aid or t.type=='sub' and track_cache.sid
+            if list and t['ff-index'] then list[#list+1]=t end
+        end
     end
-    return list
+    return track_cache[key] or {}
 end
+mp.observe_property('track-list','native',function() track_cache=nil end)
 local function remember(key)
     if not active or pending[key] then return end
     local id = mp.get_property_number(key)
@@ -28,7 +35,11 @@ local function remember(key)
 end
 local layer = mp.create_osd_overlay('ass-events')
 local panel, cursor, scroll, until_time, hover, seek, drag
-local function wake() until_time=mp.get_time()+0.9 end
+local schedule
+local function wake()
+    until_time=mp.get_time()+0.9
+    if schedule then schedule() end
+end
 local function menu(key)
     wake()
     if panel and pending[panel] then return end
@@ -47,6 +58,7 @@ local function resume()
 end
 mp.register_event('file-loaded',function()
     if active then mp.commandv('quit'); return end
+    track_cache=nil
     for key,index in pairs({aid=opt.aid,sid=opt.sid}) do
         local id = 'no'
         if index >= 0 then
@@ -69,13 +81,18 @@ mp.register_event('file-loaded',function()
     mp.observe_property('sid','native',function() remember('sid') end)
     resume()
 end)
-mp.observe_property('time-pos','number',function(_,v)
-    if active and v then
-        if not last or math.floor(last) ~= math.floor(v) then emit('pos',v) end
-        last=v
-    end
-end)
+if opt.embedded==0 then
+    local saved_at
+    mp.observe_property('time-pos','number',function(_,v)
+        if active and v then
+            local now=mp.get_time()
+            if not saved_at or now-saved_at>=5 then emit('pos',v);saved_at=now end
+            last=v
+        end
+    end)
+end
 mp.register_event('end-file',function(e)
+    if opt.embedded==1 then active=false;return end
     if e.reason=='eof' then emit('done',1)
     elseif last then emit('pos',last) end
     active=false
@@ -83,6 +100,60 @@ end)
 
 -- Standalone windows use mpv's own controls and keyboard shortcuts.
 if standalone then return end
+
+-- Efficiency keeps mpv's normal image processing.
+if opt.mode=='quality' then
+    local quality={scale='ewa_lanczossharp',cscale='spline36',dscale='mitchell',
+        ['linear-downscaling']='yes',['correct-downscaling']='yes',
+        ['sigmoid-upscaling']='yes',['dither-depth']='auto',deband='yes'}
+    for key,value in pairs(quality) do
+        local ok,err=mp.set_property('options/'..key,value)
+        if not ok then mp.msg.warn(key,err) end
+    end
+end
+mp.set_property_number('speed',opt.speed)
+mp.set_property_number('video-zoom',opt.zoom)
+
+local stats=mp.create_osd_overlay('ass-events')
+local function update_stats()
+    if not active then return end
+    local passes=mp.get_property_native('vo-passes',{}).fresh or {}
+    local ns=0
+    for _,pass in ipairs(passes) do ns=ns+(pass.avg or 0) end
+    local get=mp.get_property
+    local decoder=get('hwdec-current','no')
+    local cache=mp.get_property_native('demuxer-cache-state',{})
+    local copy=decoder=='d3d11va' and get('options/d3d11va-zero-copy','?') or '—'
+    local lines={
+        'Moonlit   /   '..opt.mode:upper()..'     Ctrl+I',
+        get('width','?')..'×'..get('height','?')..'   '..get('video-format','?')..string.format('   %.2f fps',mp.get_property_number('container-fps',0)),
+        tr('Decoder','Декодер')..'   '..(decoder=='no' and 'CPU' or decoder),
+        tr('Renderer','Рендерер')..'   '..get('current-vo','?')..'   /   swapchain '..get('options/swapchain-depth','?'),
+        tr('D3D11 zero-copy setting','Настройка D3D11 zero-copy')..'   '..copy,
+        tr('Buffer','Буфер')..'   '..string.format('%.1f MiB   /   %.1f s',(cache['total-bytes'] or 0)/1048576,cache['cache-duration'] or 0),
+        tr('GPU passes','Проходы GPU')..'   '..(ns>0 and string.format('%.3f ms',ns/1e6) or '—'),
+        tr('Dropped (VO / decoder)','Пропуски (вывод / декодер)')..'   '..get('frame-drop-count','0')..' / '..get('decoder-frame-drop-count','0')
+    }
+    stats.res_y=720
+    stats.data='{\\an7\\pos(16,60)\\fnSegoe UI Semibold\\fs17\\bord2\\shad0\\1c&HFFFFFF&\\3c&H101010&}'..table.concat(lines,'\\N')
+    stats:update()
+end
+local stats_timer=mp.add_periodic_timer(1,update_stats)
+if opt.stats==0 then stats_timer:kill() end
+local function change(key,value)
+    if opt[key]==value then return end
+    opt[key]=value
+    if key=='stats' then
+        if value==1 then update_stats();stats_timer:resume()
+        else stats_timer:kill();stats:remove() end
+    elseif key=='speed' or key=='zoom' then
+        mp.set_property_number(key=='zoom' and 'video-zoom' or key,value)
+    end
+    emit('option',key..'='..value)
+    wake()
+end
+local function toggle_stats() change('stats',1-opt.stats) end
+mp.add_forced_key_binding('Ctrl+i','cinema-stats',toggle_stats)
 
 local function choose(i)
     if panel~='aid' and panel~='sid' then return end
@@ -168,20 +239,35 @@ local prefix=utils.join_path(os.getenv('TEMP') or '.', 'cinema-'..mp.get_propert
 local thumb={}
 local function request(key)
     if thumb.wanted==key then return end
+    if opt.embedded==1 then
+        thumb.wanted=key
+        emit('seek-preview',key)
+        return
+    end
     local file=io.open(prefix..'request','w')
     if file then file:write(key);file:close();thumb.wanted=key end
 end
 local function clear_preview()
     if thumb.shown then mp.commandv('overlay-remove',42);thumb.shown=nil end
-    if thumb.frame then thumb.previous,thumb.frame=thumb.frame,nil end
+    thumb.frame=nil
     if thumb.job then request('-') end
 end
 local function cleanup()
     for _,suffix in ipairs({'request','ready','0.bgra','1.bgra'}) do os.remove(prefix..suffix) end
 end
+local function stop_preview()
+    if opt.embedded==1 then emit('preview-stop',1)
+    else mp.abort_async_command(thumb.job) end
+end
+local function preview_closed(status)
+    if status=='failed' then thumb.retry=mp.get_time()+2 end
+    thumb.job,thumb.stopping=nil,nil
+    clear_preview()
+end
+mp.register_script_message('moonlit-preview-closed',preview_closed)
 mp.register_event('shutdown',function()
     clear_preview()
-    if thumb.job then mp.abort_async_command(thumb.job) end
+    if thumb.job and opt.embedded==0 then stop_preview() end
     cleanup()
 end)
 
@@ -190,61 +276,71 @@ local function start_preview(key,scale)
     local height=width*9/16
     if thumb.job and thumb.width~=width and not thumb.stopping then
         thumb.stopping=true
-        mp.abort_async_command(thumb.job)
+        stop_preview()
     end
     if not thumb.job and mp.get_time()>=(thumb.retry or 0) then
         cleanup()
-        thumb.wanted,thumb.frame,thumb.previous=nil,nil,nil
-        request(key)
+        thumb.wanted,thumb.frame=nil,nil
         local size=width..':'..height
         local filter='lavfi=[scale='..size..':force_original_aspect_ratio=decrease,pad='..size..':(ow-iw)/2:(oh-ih)/2,format=bgra]'
         thumb.width,thumb.height=width,height
+        if opt.embedded==1 then
+            thumb.job=true
+            emit('preview',width)
+            request(key)
+            return
+        end
+        request(key)
         thumb.job=mp.command_native_async({
             name='subprocess',playback_only=true,
             args={os.getenv('CINEMA_MPV') or 'mpv.exe','--no-config','--no-ytdl','--pause',
                 '--no-audio','--no-sub','--no-sub-auto','--no-osc','--no-input-terminal','--vo=null',
                 '--vd-lavc-threads=2','--demuxer-max-bytes=8MiB','--vf='..filter,'--really-quiet',
-                '--script='..os.getenv('CINEMA_PREVIEW'),'--script-opts=preview-parent='..mp.get_property('pid'),
+                '--script='..os.getenv('CINEMA_PREVIEW'),'--script-opts=preview-parent='..mp.get_property('pid')..',preview-idle='..(opt.mode=='efficiency' and '2' or '8'),
                 '--',mp.get_property('path')}
         },function(ok,result)
-            thumb.job=nil
             if not thumb.stopping and (not ok or result.status~=0) then thumb.retry=mp.get_time()+2 end
-            thumb.stopping=nil
-            clear_preview()
+            preview_closed()
         end)
     end
 end
+local function accept_frame(line)
+    local time,slot=line:match('^(%d+):([01]):[01]$')
+    if time and time==thumb.wanted and thumb.job and not thumb.stopping then
+        thumb.frame,thumb.slot=line,slot
+        if opt.embedded==1 and schedule then schedule() end
+    end
+end
+mp.register_script_message('moonlit-frame',accept_frame)
 local function preview(second,cx,bottom,scale)
     local key=tostring(second)
     start_preview(key,scale)
     if not thumb.job or thumb.stopping then return end
     request(key)
     local width,height=thumb.width,thumb.height
-    local info=io.open(prefix..'ready','r')
-    if info then
-        local line=info:read('*l') or ''
-        info:close()
-        local time,slot=line:match('^(%d+):([01]):([01])$')
-        if time and (thumb.shown or time==key or line~=thumb.previous) then thumb.frame,thumb.slot=line,slot end
+    if opt.embedded==0 then
+        local info=io.open(prefix..'ready','r')
+        if info then accept_frame(info:read('*l') or '');info:close() end
     end
     if not thumb.frame then return end
-    local px=math.floor(cx*scale-width/2)
     local py=math.floor(bottom*scale-height)
-    local stamp=thumb.frame..':'..px..':'..py
-    if thumb.shown~=stamp then
-        mp.commandv('overlay-add',42,px,py,prefix..thumb.slot..'.bgra',0,'bgra',width,height,width*4)
-        thumb.shown=stamp
+    if thumb.shown~=thumb.frame or thumb.y~=py then
+        thumb.x,thumb.y=math.floor(cx*scale-width/2),py
+        mp.commandv('overlay-add',42,thumb.x,py,prefix..thumb.slot..'.bgra',0,'bgra',width,height,width*4)
+        thumb.shown=thumb.frame
     end
-    return width/scale,height/scale
+    return width/scale,height/scale,thumb.x/scale
 end
 
 local adjusting,slider
 local motion={}
+local animating=false
 local last_draw,dt=0,0
 local function animate(name,on)
     local value=motion[name] or 0
     value=math.max(0,math.min(1,value+dt*(on and 6.5 or -7.5)))
     motion[name]=value
+    if value>0 and value<1 then animating=true end
     return value*value*(3-2*value)
 end
 
@@ -254,6 +350,7 @@ local function cancel_click()
     if single_click then single_click:kill();single_click=nil end
 end
 local function draw()
+    animating=false
     hover=nil
     if not active then return end
     local paused=mp.get_property_native('pause')
@@ -391,15 +488,15 @@ local function draw()
         local cx=math.max(left+101,math.min(finish-101,mx))
         local bottom=line-46+math.floor(7*(1-zoom))
         local second=math.min(math.floor(dur*fraction),math.max(0,math.ceil(dur)-1))
-        local pw,ph=preview(second,cx,bottom,w/W)
+        local pw,ph,px=preview(second,cx,bottom,w/W)
         if pw then
-            box(cx-pw/2-3,bottom-ph-3,pw+6,ph+6,5,base,0x18)
+            box(px-3,bottom-ph-3,pw+6,ph+6,5,base,0x18)
         end
         box(cx-37,bottom+5,74,27,13,base,fade.tooltip)
         text(cx,bottom+18,clock(second),16,white,5)
     else
         clear_preview()
-        if not panel and not adjusting and math.abs(my-line)<65 and now+0.8<until_time then start_preview('-',w/W) end
+        if opt.mode~='efficiency' and not panel and not adjusting and math.abs(my-line)<65 and now+0.8<until_time then start_preview('-',w/W) end
     end
     local expanded=adjusting or (not drag and mx>=x+46 and mx<=x+84+((motion.volume or 0)>0 and 74 or 0)
         and my>=y and my<=y+38)
@@ -477,9 +574,22 @@ local function draw()
     end
     local lift=math.floor(12*(1-animate('menu',panel)))
     if panel=='settings' then
-        local bx,by=right-299,y-248+lift
-        box(bx,by,299,220,12,base,fade.panel)
-        hit(bx,by,299,220,function() end)
+        local bx,by=right-604,y-248+lift
+        box(bx,by,604,220,12,base,fade.panel)
+        hit(bx,by,604,220,function() end)
+        box(bx+300,by+16,1,188,0,chip)
+        local col=bx+317
+        text(col,by+23,tr('Rendering','Обработка видео'),20)
+        local modes={quality=tr('Quality','Качество'),balanced=tr('Balanced','Баланс'),
+            efficiency=tr('Efficiency','Экономия')}
+        text(col,by+63,modes[opt.mode],18,accent)
+        local function switch(row,label,key,fn)
+            text(col,row+18,label,16)
+            local on=opt[key]==1
+            button(col+207,row,62,on and tr('On','Вкл.') or tr('Off','Выкл.'),fn,on)
+        end
+        switch(by+100,tr('Adaptive UI','Адаптивный интерфейс'),'adaptive',function() change('adaptive',1-opt.adaptive) end)
+        switch(by+147,tr('Statistics    Ctrl+I','Статистика    Ctrl+I'),'stats',toggle_stats)
         text(bx+17,by+23,tr('Playback settings','Настройки плеера'),20)
         local speed=mp.get_property_number('speed',1)
         local zoom=mp.get_property_number('video-zoom',0)
@@ -490,13 +600,13 @@ local function draw()
             button(bx+247,row,36,'+',up)
         end
         setting(by+47,tr('Speed','Скорость'),string.format('%g×',speed),
-            function() mp.set_property_number('speed',math.max(0.25,speed-0.25)) end,
-            function() mp.set_property_number('speed',1) end,
-            function() mp.set_property_number('speed',math.min(3,speed+0.25)) end)
+            function() change('speed',math.max(0.25,speed-0.25)) end,
+            function() change('speed',1) end,
+            function() change('speed',math.min(3,speed+0.25)) end)
         setting(by+88,tr('Zoom','Масштаб'),math.floor(100*2^zoom+0.5)..'%',
-            function() mp.set_property_number('video-zoom',math.max(-1,zoom-0.15)) end,
-            function() mp.set_property_number('video-zoom',0) end,
-            function() mp.set_property_number('video-zoom',math.min(1,zoom+0.15)) end)
+            function() change('zoom',math.max(-1,zoom-0.15)) end,
+            function() change('zoom',0) end,
+            function() change('zoom',math.min(1,zoom+0.15)) end)
         text(bx+17,by+150,tr('Source quality','Исходное качество'),16,dim)
         text(bx+283,by+150,mp.get_property('height','—')..'p',16,white,6)
         button(bx+16,by+170,267,tr('Reset window to 1344×756','Сбросить размер до 1344×756'),function()
@@ -540,7 +650,24 @@ local function draw()
         layer:update()
     end
 end
-mp.add_periodic_timer(1/60,draw)
+-- After fade-out, only input wakes the controls. Stats have their own timer.
+local timer
+local function tick()
+    timer=nil
+    draw()
+    if not active then return end
+    local fast=opt.adaptive==0 or animating or feedback or drag or adjusting or (opt.embedded==0 and thumb.shown)
+    if fast or panel or (until_time or 0)>mp.get_time() or (motion.controls or 0)>0 then
+        schedule(fast and 1/60 or 0.1)
+    end
+end
+schedule=function(delay)
+    if timer then timer:kill() end
+    timer=mp.add_timeout(delay or math.max(0,1/60-(mp.get_time()-last_draw)),tick)
+end
+mp.observe_property('osd-dimensions','native',function()
+    if active and (panel or layer.data~='') then schedule() end
+end)
 mp.add_forced_key_binding('mouse_move','show',function()
     wake()
     if moving then
@@ -553,7 +680,7 @@ mp.add_forced_key_binding('mouse_move','show',function()
             control('move')
         end
     end
-    if adjusting then draw();slider() elseif mp.get_time()-last_draw>=1/120 then draw() end
+    if adjusting then draw();slider() end
 end)
 local click_delay=mp.get_property_number('options/input-doubleclick-time',250)/1000
 local last_double=-1

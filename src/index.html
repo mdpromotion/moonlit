@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: moonlit: http://moonlit.localhost">
 <title>Moonlit</title>
 <style>
 *{box-sizing:border-box}
@@ -17,6 +17,9 @@ header{padding:0 10px 0 20px;height:56px;user-select:none;background:#0c0f16;pos
 nav{gap:0}nav button{background:none;color:var(--dim);padding:10px 12px;font-size:14px}
 nav .on{color:white;background:#ffffff0d}
 input{width:clamp(130px,17vw,310px);margin-left:auto;font-size:14px}
+#profile{width:auto;flex:none;font:600 14px "Segoe UI",sans-serif;background:#1a2636;color:var(--accent);border:0;border-radius:9px;padding:8px;cursor:pointer}
+header input{min-width:70px}
+@media(max-width:940px){.brand div{display:none}header{padding-left:10px}nav button{white-space:nowrap}header input{width:12vw}}
 header>button{margin-left:-10px;padding-inline:10px}
 .caption{display:flex;padding-left:9px;border-left:1px solid #ffffff20;gap:2px}
 .caption button{display:grid;place-items:center;background:transparent;color:#ced6e4;width:38px;height:34px;padding:0;border-radius:7px}
@@ -52,6 +55,7 @@ dialog label{display:grid;gap:6px;margin:16px 0;font-weight:600}
 select{width:100%;min-width:0;padding:10px;border-radius:8px;font:15px "Segoe UI";color:white;background:#0c1019;border:1px solid #333c50;cursor:pointer}
 select:focus-visible{outline:2px solid var(--accent)}
 .shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(218px,1fr));gap:22px 18px}
+.episodes[hidden]{display:none}
 .episodes{display:flex;gap:16px;overflow:auto;scrollbar-color:#373e4d transparent;scrollbar-width:thin;padding:3px 2px 14px}
 .episodes button{flex:0 0 190px;width:190px}
 .tile{background:transparent;padding:0;text-align:left;overflow:hidden;min-width:0;border-radius:12px}
@@ -76,6 +80,9 @@ dialog p{margin:5px 0}
 <div class="brand"><img width="34" height="34" draggable="false" alt="" src="data:image/x-icon;base64,__APP_ICON__"><div>Moon<span>lit</span></div></div>
 <nav><button onclick="filter(0)">Library</button><button onclick="filter(1)">Movies</button><button onclick="filter(2)">Series</button></nav>
 <input id="query" type="search" placeholder="Search titles" oninput="draw()">
+<select id="profile" hidden disabled onchange="request('profile',this.value)">
+<option value="efficiency">Efficiency</option><option value="balanced">Balanced</option><option value="quality">Quality</option>
+</select>
 <button id="folders" onclick="showFolders()"></button>
 <button id="language" onclick="request('language')" title="Switch language">RU</button>
 <div class="caption"></div>
@@ -111,7 +118,7 @@ for(const type of ['mousedown','click','dblclick']){
    if(type==='mousedown')windowAction('pin')
  },true)
 }
-const draggableArea=e=>!e.target.closest('button,input,.caption')
+const draggableArea=e=>!e.target.closest('button,input,select,.caption')
 function startMove(e){
  if(window.nativeFrame||e.button!==0||edgeAt(e)||!draggableArea(e))return
  // Wait for actual motion so Windows doesn't consume a double click.
@@ -156,6 +163,13 @@ function translate(){
  document.documentElement.lang=t('en','ru')
  document.querySelectorAll('nav button').forEach((b,i)=>b.textContent=t(['Library','Movies','Series'],['Медиатека','Фильмы','Сериалы'])[i])
  $('#query').placeholder=t('Search titles','Поиск по названию')
+ if(!window.nativeFrame){
+   const profile=$('#profile')
+   profile.hidden=false
+   profile.title=t('Playback mode · Efficiency releases the library during playback','Режим просмотра · Экономия выгружает медиатеку во время просмотра')
+   profile.setAttribute('aria-label',t('Playback mode','Режим просмотра'))
+   Array.from(profile.options).forEach((o,i)=>o.textContent=t(['Efficiency','Balanced','Quality'],['Экономия','Баланс','Качество'])[i])
+ }
  const folder=$('#folders')
  folder.className='icon'
  folder.innerHTML=icon('folder')
@@ -168,11 +182,14 @@ function notify(s){clearTimeout(timer);$('#notice').textContent=s;timer=setTimeo
 function request(action,path='',restart=false){
  if(busy)return notify(t('Wait for the scan to finish or close the player','Дождитесь завершения операции или закройте окно плеера'))
  dialog.close(); busy=true;error=''
- if(action!=='language'&&action!=='play')notify(t('Updating library…','Обновляем медиатеку…'))
- window.ipc.postMessage(JSON.stringify({action,path,restart}))
+ $('#profile').disabled=true
+ if(['scan','add','remove'].includes(action))notify(t('Updating library…','Обновляем медиатеку…'))
+ const state=action==='play'?{mode,selected,query:$('#query').value,y:window.scrollY,x:$('.episodes')?.scrollLeft}:undefined
+ window.ipc.postMessage(JSON.stringify({action,path,restart,state}))
 }
 function receive(x){
  if(typeof x.ru==='boolean'){ru=x.ru;translate()}
+ if(x.profile)$('#profile').value=x.profile
  if(x.roots){roots=x.roots;items=[]}
  if(x.media){
    const original=items.find(m=>m.path===x.media.path)
@@ -184,9 +201,18 @@ function receive(x){
  if(x.error)error=x.error
  if(x.finished){
    busy=false
+   $('#profile').disabled=false
    if(items.find(m=>m.path===selected)?.h[2])selected=''
    if(refresh){clearTimeout(refresh);refresh=null}
    notify(error);draw()
+   if(window.libraryReturn){
+     const state=window.libraryReturn.state
+     window.libraryReturn=null
+     if(state){
+       scrollTo(0,state.y)
+       if($('.episodes')&&state.x!=null)$('.episodes').scrollLeft=state.x
+     }
+   }
  }
 }
 function filter(n){mode=n;selected='';draw();scrollTo(0,0)}
@@ -232,12 +258,31 @@ function markSpoilers(group){
 }
 function image(m,lazy=false){
  const src=m.resume||m.picture
- return src?`<img alt="" decoding="async" ${lazy?'loading="lazy"':''} src="data:image/jpeg;base64,${src}">`:''
+ const base=window.nativeFrame?'moonlit://localhost':'http://moonlit.localhost'
+ return src?`<img alt="" decoding="async" ${lazy?'loading="lazy"':''} src="${base}/${Number(src)}">`:''
 }
 function tile(m,label,meta,active=false,current=false){
  return `<button class="tile ${active?'active':''}" onclick="choose(${m.id})" title="${esc(label)}">
  <div class="thumb ${m.hidden?'spoiler':''}">${image(m,true)}${m.hidden?`<span class="spoiler-label">${t('Preview hidden','Кадр скрыт')}</span>`:''}<span class="badge">${m.h[2]?'✓ ':''}${clock(m.duration)}</span>
  ${current?'<span class="marker"></span>':''}<div class="bar" style="width:${Math.min(100,100*m.h[0]/(m.duration||1))}%"></div></div><b>${esc(label)}</b><span class="meta">${esc(meta)}</span></button>`
+}
+function updateTiles(row,entries){
+ const previous=new Map(Array.from(row.children,node=>[node.tileKey,node]))
+ const nodes=entries.map(([key,html])=>{
+   let node=previous.get(key)
+   if(node?.tileHtml!==html){
+     const template=document.createElement('template')
+     template.innerHTML=html
+     node=template.content.firstElementChild
+     node.tileKey=key
+     node.tileHtml=html
+   }else previous.delete(key)
+   return node
+ })
+ for(const node of previous.values())node.remove()
+ nodes.forEach((node,i)=>{
+   if(row.children[i]!==node)row.insertBefore(node,row.children[i]||null)
+ })
 }
 function draw(){
  const term=$('#query').value.trim().toLowerCase()
@@ -269,17 +314,31 @@ function draw(){
  const m=card.matches.find(m=>m.path===selected)||card.m,n=m.name,v=m.info
  const meta=[n.year,v.genre,clock(m.duration)].filter(Boolean).map(esc).join(' &nbsp; · &nbsp; ')
  const offset=m.h[0]
- main.innerHTML=`<section class="hero ${m.hidden?'spoiler':''}">${image(m)}<div class="copy">
+ const hero=`<section class="hero ${m.hidden?'spoiler':''}">${image(m)}<div class="copy">
  <h1>${esc(n.title)}</h1>
  <div class="meta">${meta}</div>
  ${ep(m)?`<div class="episode-title"><span>${ep(m)}</span>${esc(n.caption)}</div>`:''}
  <div class="actions row"><button class="primary" onclick="play(${m.id})">${icon('play')}${offset?t('Resume at ','С ')+clock(offset):m.h[2]?t('Watch again','Смотреть снова'):t('Play','Смотреть')}</button>
  ${offset?action('restart',t('Start over','С начала'),`play(${m.id},true)`):''}
  ${action('tracks',t('Audio & subtitles','Звук и субтитры'),`trackMenu(${m.id})`)}
- ${action('info',t('Details','Подробнее'),`info(${m.id})`)}</div></div></section>
- <section>${ep(m)?`<h2>${t('Episodes','Серии')}</h2><div class="episodes">${card.group.map(x=>tile(x,x.name.caption||ep(x),[x.name.caption&&ep(x),x.h[0]?clock(x.h[0]):''].filter(Boolean).join(' · '),m===x,card.current===x&&!x.h[2])).join('')}</div>`:''}
- <h2>${t(['All titles','Movies','Series'],['Вся медиатека','Фильмы','Сериалы'])[mode]}</h2><div class="shelf">${cards.map(c=>tile(c.m,c.m.name.title,ep(c.m)?`${t('Series · Episodes','Сериал · Серий')}: ${c.group.length}`:[t('Movie','Фильм'),c.m.name.year].filter(Boolean).join(' · '))).join('')}</div></section>`
- const active=$('.active'); if(active)active.parentNode.scrollLeft=active.offsetLeft-active.parentNode.offsetLeft-70
+ ${action('info',t('Details','Подробнее'),`info(${m.id})`)}</div></div></section>`
+ if(!main.querySelector('.shelf')){
+   main.innerHTML='<section class="hero"></section><section><h2></h2><div class="episodes"></div><h2></h2><div class="shelf"></div></section>'
+ }
+ const heading=main.firstElementChild
+ if(heading.source!==hero){
+   heading.outerHTML=hero
+   main.firstElementChild.source=hero
+ }
+ const episodes=main.querySelector('.episodes'),shelf=main.querySelector('.shelf')
+ episodes.hidden=episodes.previousElementSibling.hidden=!ep(m)
+ episodes.previousElementSibling.textContent=t('Episodes','Серии')
+ shelf.previousElementSibling.textContent=t(['All titles','Movies','Series'],['Вся медиатека','Фильмы','Сериалы'])[mode]
+ updateTiles(episodes,ep(m)?card.group.map(x=>[x.path,tile(x,x.name.caption||ep(x),[x.name.caption&&ep(x),x.h[0]?clock(x.h[0]):''].filter(Boolean).join(' · '),m===x,card.current===x&&!x.h[2])]):[])
+ updateTiles(shelf,cards.map(c=>[c.m.scope,tile(c.m,c.m.name.title,ep(c.m)?`${t('Series · Episodes','Сериал · Серий')}: ${c.group.length}`:[t('Movie','Фильм'),c.m.name.year].filter(Boolean).join(' · '))]))
+ const active=$('.active')
+ if(active && episodes.activeTile!==active)episodes.scrollLeft=active.offsetLeft-episodes.offsetLeft-70
+ episodes.activeTile=active
 }
 function show(body){dialog.innerHTML=action('close',t('Close','Закрыть'),'dialog.close()')+body;dialog.showModal()}
 function showFolders(){
@@ -292,5 +351,10 @@ function info(i){
  show(`<h2>${esc(m.name.title)} ${ep(m)}</h2><p>${[m.name.year,v.genre,v.director].filter(Boolean).map(esc).join(' · ')}</p>${v.summary?`<p>${esc(v.summary)}</p>`:''}`+
  ['audio','subtitle'].map((k,j)=>`<h3>${j?t('Subtitles','Субтитры'):t('Audio','Озвучка')}</h3>`+m.tracks.filter(x=>x.kind===k).map(x=>`<p>${track(x)}</p>`).join('')+(m.prefs?`${t('Saved','Сохранено')}: ${m.prefs[k]?track(m.prefs[k]):t('Off','выключено')}`:'')).join('')+`<p>${window.nativeFrame?'mpv · Space — Play/pause · F — Fullscreen · Q — Quit':t('Space — Play/pause · ←/→ — Seek 5 s · ↑/↓ — Volume','Пробел — Пауза/продолжить · ←/→ — Перемотка на 5 с · ↑/↓ — Громкость')}</p><p>${window.nativeFrame?'':t('A — Audio · S — Subtitles · F — Fullscreen','A — Озвучка · S — Субтитры · F — Полный экран')}</p>`)
 }
-request('scan')
+if(window.libraryReturn){
+ const state=window.libraryReturn.state
+ setMaximized(window.libraryReturn.maximized)
+ if(state){mode=state.mode;selected=state.selected;$('#query').value=state.query}
+ request('restore')
+}else {request('scan')}
 </script></html>

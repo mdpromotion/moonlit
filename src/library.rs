@@ -61,9 +61,67 @@ pub fn init(db: Connection) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
         CREATE TABLE IF NOT EXISTS media(path TEXT PRIMARY KEY,stamp TEXT,data TEXT);
         CREATE TABLE IF NOT EXISTS progress(path TEXT PRIMARY KEY,seconds REAL,updated INTEGER,done INTEGER);
-        CREATE TABLE IF NOT EXISTS resume_frames(path TEXT PRIMARY KEY,seconds REAL,picture TEXT);
+        CREATE TABLE IF NOT EXISTS images(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, resume INTEGER,
+            seconds REAL, jpeg BLOB, UNIQUE(path,resume));
         CREATE TABLE IF NOT EXISTS preferences(scope TEXT PRIMARY KEY,data TEXT);")?;
+    migrate_images(&db)?;
     Ok(db)
+}
+
+fn migrate_images(db: &Connection) -> Result<()> {
+    if !db.table_exists(None, "resume_frames")? {
+        return Ok(());
+    }
+    let tx = db.unchecked_transaction()?;
+    // Walk the legacy cache one record at a time. Only update non-indexed metadata.
+    {
+        let mut stmt=tx.prepare("SELECT path,json_extract(data,'$.picture') FROM media WHERE json_valid(data) AND json_type(data,'$.picture')='text'")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let bytes = STANDARD
+                .decode(row.get::<_, String>(1)?)
+                .unwrap_or_default();
+            let id = store_image(&tx, &path, None, &bytes)?;
+            tx.execute(
+                "UPDATE media SET data=json_set(data,'$.picture',?) WHERE path=?",
+                params![id, path],
+            )?;
+        }
+    }
+    {
+        let mut stmt = tx.prepare("SELECT path,seconds,picture FROM resume_frames")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            if let Ok(bytes) = STANDARD.decode(row.get::<_, String>(2)?) {
+                store_image(&tx, &row.get::<_, String>(0)?, Some(row.get(1)?), &bytes)?;
+            }
+        }
+    }
+    tx.execute("DROP TABLE resume_frames", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn store_image(
+    db: &Connection,
+    path: &str,
+    seconds: Option<f64>,
+    bytes: &[u8],
+) -> Result<Option<i64>> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    db.execute(
+        "INSERT OR REPLACE INTO images(path,resume,seconds,jpeg) VALUES(?,?,?,?)",
+        params![path, seconds.is_some(), seconds, bytes],
+    )?;
+    Ok(Some(db.last_insert_rowid()))
+}
+
+pub fn image(db: &Connection, id: i64) -> rusqlite::Result<Vec<u8>> {
+    db.query_row("SELECT jpeg FROM images WHERE id=?", [id], |r| r.get(0))
 }
 pub fn russian(db: &Connection) -> Result<bool> {
     Ok(db.query_row(
@@ -86,7 +144,7 @@ pub struct Media {
     pub tracks: Vec<Track>,
     pub duration: f64,
     info: Value,
-    picture: String,
+    picture: Option<i64>,
 }
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Choices {
@@ -130,7 +188,7 @@ pub fn history(db: &Connection, path: &str) -> Result<(f64, i64, bool)> {
         .unwrap_or_default())
 }
 
-fn probe(path: &Path) -> Result<Media> {
+fn probe(path: &Path) -> Result<(Media, Vec<u8>)> {
     let out = tool("ffprobe.exe")
         .args([
             "-v",
@@ -204,17 +262,20 @@ fn probe(path: &Path) -> Result<Media> {
     let info = json!({"width":v["width"],"height":v["height"],"codec":v["codec_name"],"fps":v["avg_frame_rate"],
         "color":v["color_transfer"],"size":f["size"],"bitrate":f["bit_rate"],"chapters":data["chapters"].as_array().map(Vec::len),
         "summary":tags["description"].as_str().or(tags["synopsis"].as_str()),"genre":tags["genre"],"director":tags["director"],"video_index":v["index"]});
-    Ok(Media {
-        path: path.display().to_string(),
-        name,
-        scope,
-        tracks: streams.iter().filter_map(Track::from_stream).collect(),
-        duration,
-        info,
+    Ok((
+        Media {
+            path: path.display().to_string(),
+            name,
+            scope,
+            tracks: streams.iter().filter_map(Track::from_stream).collect(),
+            duration,
+            info,
+            picture: None,
+        },
         picture,
-    })
+    ))
 }
-fn frame(path: &Path, seconds: f64, index: Option<u64>) -> String {
+fn frame(path: &Path, seconds: f64, index: Option<u64>) -> Vec<u8> {
     let stream = index.map_or_else(|| "0:V:0".to_owned(), |i| format!("0:{i}"));
     tool("ffmpeg.exe")
         .args([
@@ -246,25 +307,20 @@ fn frame(path: &Path, seconds: f64, index: Option<u64>) -> String {
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|o| STANDARD.encode(o.stdout))
+        .map(|o| o.stdout)
         .unwrap_or_default()
 }
 pub fn capture_resume(db: &Connection, m: &Media) -> Result<()> {
     let (pos, _, done) = history(db, &m.path)?;
     if done || pos < 0.5 {
-        db.execute("DELETE FROM resume_frames WHERE path=?", [&m.path])?;
+        db.execute("DELETE FROM images WHERE resume=1 AND path=?", [&m.path])?;
     } else if !db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM resume_frames WHERE path=? AND abs(seconds-?)<0.5)",
+        "SELECT EXISTS(SELECT 1 FROM images WHERE resume=1 AND path=? AND abs(seconds-?)<0.5)",
         params![m.path, pos],
         |r| r.get::<_, bool>(0),
     )? {
         let picture = frame(Path::new(&m.path), pos, m.info["video_index"].as_u64());
-        if !picture.is_empty() {
-            db.execute(
-                "INSERT OR REPLACE INTO resume_frames VALUES(?,?,?)",
-                params![m.path, pos, picture],
-            )?;
-        }
+        store_image(db, &m.path, Some(pos), &picture)?;
     }
     Ok(())
 }
@@ -288,12 +344,15 @@ pub fn load(db: &Connection, path: &Path) -> Result<Media> {
     {
         return Ok(item);
     }
-    let item = probe(path)?;
-    db.execute("DELETE FROM resume_frames WHERE path=?", [&key])?;
-    db.execute(
+    let (mut item, bytes) = probe(path)?;
+    let tx = db.unchecked_transaction()?;
+    tx.execute("DELETE FROM images WHERE path=?", [&key])?;
+    item.picture = store_image(&tx, &key, None, &bytes)?;
+    tx.execute(
         "INSERT OR REPLACE INTO media VALUES(?,?,?)",
         params![key, stamp, serde_json::to_string(&item)?],
     )?;
+    tx.commit()?;
     Ok(item)
 }
 pub fn scan(db: &Connection, mut emit: impl FnMut(Value)) -> Result<()> {
@@ -345,9 +404,9 @@ pub fn scan(db: &Connection, mut emit: impl FnMut(Value)) -> Result<()> {
 }
 pub fn item_event(db: &Connection, m: &Media) -> Result<Value> {
     let history = history(db, &m.path)?;
-    let resume: Option<String> = db
+    let resume: Option<i64> = db
         .query_row(
-            "SELECT picture FROM resume_frames WHERE path=? AND abs(seconds-?)<1",
+            "SELECT id FROM images WHERE resume=1 AND path=? AND abs(seconds-?)<1",
             params![m.path, history.0],
             |r| r.get(0),
         )
@@ -360,6 +419,31 @@ pub fn item_event(db: &Connection, m: &Media) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migrate_legacy_frames_once() -> Result<()> {
+        let db = init(Connection::open_in_memory()?)?;
+        db.execute_batch(
+            "CREATE TABLE resume_frames(path TEXT PRIMARY KEY,seconds REAL,picture TEXT);
+        INSERT INTO resume_frames VALUES('movie',7,'YmFy');",
+        )?;
+        db.execute(
+            "INSERT INTO media VALUES('movie','stamp',?)",
+            [r#"{"picture":"Zm9v","title":"movie"}"#],
+        )?;
+        let db = init(init(db)?)?;
+        let raw: String = db.query_row("SELECT data FROM media", [], |row| row.get(0))?;
+        let data: Value = serde_json::from_str(&raw)?;
+        assert_eq!(data["title"], "movie");
+        assert_eq!(image(&db, data["picture"].as_i64().unwrap())?, b"foo");
+        let old: i64 = db.query_row("SELECT id FROM images WHERE seconds=7", [], |row| {
+            row.get(0)
+        })?;
+        assert_eq!(image(&db, old)?, b"bar");
+        let new = store_image(&db, "movie", Some(8.), b"new")?.unwrap();
+        assert_ne!(old, new);
+        assert!(image(&db, old).is_err());
+        Ok(())
+    }
     #[test]
     fn playback_state_round_trip() {
         let db = init(Connection::open_in_memory().unwrap()).unwrap();

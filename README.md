@@ -87,9 +87,12 @@ English is the default interface language. The **RU / EN** button switches betwe
 
 ## Controls
 
+On Windows, choose a playback mode in the library header. **Efficiency** closes Moonlit’s library view during playback, limits buffering and restores the page when you return. It uses the same picture settings as **Balanced**. **Quality** adds higher-quality scaling and debanding. All three request hardware decoding when supported by the GPU and video format.
+
 | Windows player | Action |
 | --- | --- |
 | Space | Play or pause |
+| Ctrl + I | Show the active decoder and dropped frames |
 | Left / Right | Seek five seconds |
 | Up / Down · M | Adjust volume · Toggle mute |
 | A · S | Choose audio · Choose subtitles |
@@ -124,6 +127,22 @@ cd moonlit
 cargo build --release --locked
 ```
 
-Run `target/release/moonlit` (with `.exe` on Windows). For an unpackaged Windows build, install WebView2 and put ffmpeg.exe, ffprobe.exe, mpv.exe and mpv.com on PATH.
+Run `target/release/moonlit` (with `.exe` on Windows). For an unpackaged Windows build, install WebView2 and put FFmpeg and ffprobe on PATH. Place the matching [libmpv development build](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) DLL at `target/release/bin/libmpv-2.dll`. The Windows installer includes this DLL when the player is selected.
+
+On Windows, video playback and timeline previews run inside Moonlit using libmpv. If the DLL is absent, Moonlit falls back to external mpv.exe and mpv.com. FFmpeg and ffprobe still run separately for library scans and thumbnails.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, packaging and pull requests.
+
+### Windows renderer experiments
+
+Ctrl + I shows the decoder, video output, configured swapchain depth and D3D11VA zero-copy setting, demuxer buffer, GPU passes and drops. The setting does not prove that the driver avoided a copy.
+
+For a single launch from PowerShell, set any of the following environment variables before starting Moonlit. Close the tray instance first. Remove the variables or use a fresh shell to restore the defaults.
+
+| Variable | Accepted values |
+| --- | --- |
+| MOONLIT_VO | gpu or gpu-next |
+| MOONLIT_SWAPCHAIN_DEPTH | 1, 2 or 3 |
+| MOONLIT_ZERO_COPY | 1 requests D3D11 and direct decoder surfaces |
+
+Use the same file, window size and workload for each run. Check edges and subtitles for artifacts. Disable zero-copy if the driver shows corruption or playback fails.

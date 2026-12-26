@@ -8,12 +8,31 @@ const root = styles.match(/:root\s*\{([^}]+)\}/)[1]
 for (const [, name] of styles.matchAll(/var\((--[\w-]+)\)/g)) {
   assert.ok(root.includes(name + ':'), 'Missing theme variable ' + name)
 }
-const main = {}, query = { value: '' }, dialog = { close() {}, showModal() {} }
-const elements = { main, dialog, '#query': query, '#notice': {}, '.caption': {} }
+function row(){
+  return {children:[],previousElementSibling:{},insertBefore(node,before){
+    node.remove?.()
+    const list=this.children
+    list.splice(before?list.indexOf(before):list.length,0,node)
+    node.remove=()=>list.splice(list.indexOf(node),1)
+  }}
+}
+const main = {
+  querySelector(key){return this[key]},
+  set innerHTML(html){
+    this.firstElementChild={outerHTML:html}
+    this['.shelf']=html.includes('class="shelf"')?row():null
+    this['.episodes']=row()
+  },
+  get innerHTML(){
+    const tiles=key=>this[key]?.children.map(node=>node.tileHtml).join('')||''
+    return this.firstElementChild.outerHTML+tiles('.episodes')+'<div class="shelf">'+tiles('.shelf')
+  }
+}, query = { value: '' }, dialog = { close() {}, showModal() {} }
+const elements = { '#profile': {options:[{},{},{}],setAttribute(){}}, main, dialog, '#query': query, '#notice': {}, '.caption': {} }
 const messages = []
 const listeners = {}
 const ui = vm.createContext({
-  document: { querySelector: key => elements[key], querySelectorAll: () => [] },
+  document: { createElement:()=>({content:{firstElementChild:{}}}), querySelector: key => elements[key], querySelectorAll: () => [] },
   window: { innerWidth: 1024, innerHeight: 700, ipc: { postMessage(s) { messages.push(JSON.parse(s)) } },
     addEventListener(type, fn, capture) { if (capture) listeners[type] = fn } },
   setTimeout: () => 1, clearTimeout() {}, scrollTo() {}
@@ -47,9 +66,13 @@ episode(1, 7)
 for (let i = 1; i <= 8; i++) episode(2, i)
 ui.receive({ finished: true })
 assert.equal(main.innerHTML.split('<div class="shelf">')[0].match(/Preview hidden/g).length, 9)
+const stable=main['.episodes'].children[1]
+const changed=main['.episodes'].children[8]
 episode(2, 8, [30, 10, false])
 ui.receive({ finished: true })
 assert.equal(main.innerHTML.split('<div class="shelf">')[0].match(/Preview hidden/g).length, 1)
+assert.equal(main['.episodes'].children[1], stable)
+assert.notEqual(main['.episodes'].children[8], changed)
 assert.match(main.innerHTML, /Resume at 00:30/)
 assert.doesNotMatch(main.innerHTML, /<select/)
 ui.trackMenu(9)
@@ -92,3 +115,35 @@ desktop.info(0)
 assert.match(dialog.innerHTML, /Ukrainian/)
 assert.match(dialog.innerHTML, /Q — Quit/)
 assert.doesNotMatch(dialog.innerHTML, /\p{Script=Cyrillic}/u)
+
+// Windows rebuilds the page after Efficiency playback, without rescanning folders.
+const state = { mode: 2, selected: '2-7', query: 'S02E07', x: 120, y: 310 }
+let scroll
+const restored = vm.createContext({
+  ...ui, window: { ...ui.window, libraryReturn: { state, maximized: true } },
+  document: { ...ui.document, documentElement: {} },
+  scrollTo(x, y) { scroll = [x, y] }
+})
+elements['.episodes'] = {}
+vm.runInContext(html.split('<script>')[1].split('</script>')[0], restored)
+assert.equal(messages.at(-1).action, 'restore')
+restored.receive({ ru: true, profile: 'efficiency' })
+restored.receive({ media: { name: {season:2,episode:7,title:'Series'}, scope:'show:series',
+  path:'2-7',duration:1800,info:{},tracks:[] }, history:[30,10,false],selection:[-1,-1] })
+restored.receive({ finished: true })
+assert.equal(elements['#profile'].value, 'efficiency')
+assert.equal(elements['#profile'].options[0].textContent, 'Экономия')
+assert.equal(query.value, state.query)
+assert.deepEqual(scroll, [0, state.y])
+assert.equal(elements['.episodes'].scrollLeft, state.x)
+assert.equal(vm.runInContext('selected', restored), state.selected)
+assert.equal(vm.runInContext('mode', restored), state.mode)
+restored.request('profile', 'quality')
+assert.equal(messages.at(-1).path, 'quality')
+restored.receive({profile:'quality',finished:true})
+assert.equal(elements['#profile'].value,'quality')
+restored.play(0)
+assert.equal(messages.at(-1).state.query, state.query)
+assert.match(ui.image({picture:12,resume:27}), /http:\/\/moonlit\.localhost\/27"/)
+assert.match(desktop.image({picture:12}), /moonlit:\/\/localhost\/12"/)
+assert.equal(ui.image({picture:null}), '')
